@@ -8,11 +8,8 @@ import { viewShown } from "../lib/focus.ts";
 import { useView } from "../lib/hooks.ts";
 import { logIn } from "../lib/session.ts";
 import { Icon, SrOnly } from "../ui/icons.tsx";
+import { Ext, SiteFoot, SiteNav } from "../ui/site.tsx";
 import { copyCommand, Templates } from "../ui/templates.tsx";
-
-const Ext = ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) => (
-  <a className={className} href={href} target="_blank" rel="noopener">{children}<SrOnly> (opens in a new tab)</SrOnly></a>
-);
 
 export function Landing() {
   useView("landing", null);
@@ -43,17 +40,10 @@ export function Landing() {
 
   return (
     <>
-      <header className="site-nav" id="site-nav">
-        <Link className="site-brand" to="/"><Icon name="logo" className="brand-mark" /><span>Cresslet</span></Link>
-        <nav className="site-links" aria-label="Site">
-          <Ext href="https://github.com/ODumpling/cresslet#docs">Docs</Ext>
-          <Ext href="https://github.com/ODumpling/cresslet-cli">CLI</Ext>
-          <Ext href="https://github.com/ODumpling/cresslet">GitHub</Ext>
-        </nav>
-        <div className="spacer" />
+      <SiteNav actions={<>
         <button className="btn" id="landing-login" type="button" hidden={!m.auth?.github && !m.auth?.password} onClick={() => void logIn()}><Icon name={m.auth?.password ? "login" : "github"} />Log in</button>
         <button className="btn primary site-start" type="button" data-start onClick={start}>Start building</button>
-      </header>
+      </>} />
 
       <main id="landing" className="landing" aria-labelledby="landing-title">
         <section className="l-hero">
@@ -187,15 +177,7 @@ export function Landing() {
           </div>
         </section>
 
-        <footer className="l-foot">
-          <span className="site-brand small"><Icon name="logo" className="brand-mark" />Cresslet</span>
-          <span className="muted small">MIT licensed</span>
-          <span className="spacer" />
-          <Ext href="https://github.com/ODumpling/cresslet/blob/main/docs/api.md">API</Ext>
-          <a href="/llms.txt">llms.txt</a>
-          <Ext href="https://github.com/ODumpling/cresslet-container">Runtime</Ext>
-          <Ext href="https://github.com/ODumpling/cresslet">GitHub</Ext>
-        </footer>
+        <SiteFoot />
       </main>
     </>
   );
