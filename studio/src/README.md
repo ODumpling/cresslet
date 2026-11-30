@@ -7,8 +7,8 @@ from `views/`. Code that isn't UI stays in the plain modules beside `src/` (`sto
 
 ## What every view uses
 
-- **`useView(view, title, nav?)`** (`lib/hooks.ts`): sets the layout's `data-view` (`"landing"` and `"workspace"`
-  have no sidebar), the sidebar link marked current (`nav`, defaults to `view`) and `document.title`
+- **`useView(view, title, nav?)`** (`lib/hooks.ts`): sets the layout's `data-view` (`"landing"`, `"login"` and
+  `"workspace"` have no sidebar), the sidebar link marked current (`nav`, defaults to `view`) and `document.title`
   (`"<title> · Cresslet Studio"`; `""` for the bare name; `null` leaves it alone).
 - **A `<main>` with an `<h1 tabIndex={-1}>`**: on in-app navigation the layout scrolls to the top and focuses the
   visible view's `h1` (screen readers hear where they are). The first page load keeps the browser's focus. A view

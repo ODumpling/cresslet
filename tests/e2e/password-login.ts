@@ -37,7 +37,7 @@ try {
   await page.locator("#landing-login").click();
   await page.waitForURL((u) => u.pathname === "/login");
   await page.locator("#login-form").waitFor();
-  if (await page.locator("#account-label").textContent() !== "Log in") fail("the sidebar still offers only GitHub");
+  if (await page.locator(".sidebar").isVisible()) fail("the login page shows the studio sidebar");
   if (await page.locator("#login-github").count()) fail("GitHub offered on a server without it");
   await shot(page, "login");
 

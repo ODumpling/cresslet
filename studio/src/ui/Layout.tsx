@@ -1,4 +1,4 @@
-// The page around every view: skip link, sidebar (not on the landing page or in a project), the view, the toast.
+// The page around every view: skip link, sidebar (not on the landing or login page, or in a project), the view, the toast.
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { projects, type StoredProject } from "../../store.ts";

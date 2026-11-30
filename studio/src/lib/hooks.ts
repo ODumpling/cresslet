@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import type { ApiError } from "./api.ts";
 
 /**
- * Which view is showing: the layout's `data-view` (the landing and the workspace have no sidebar) and the sidebar
+ * Which view is showing: the layout's `data-view` (the landing, the login page and the workspace have no sidebar) and the sidebar
  * link marked current (`nav`, a key of Layout's NAV).
  */
 export interface ViewInfo {

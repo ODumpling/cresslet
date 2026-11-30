@@ -886,10 +886,10 @@ button.statusline-item:hover { color: var(--text); }
 .log-lines[data-filter="system"] li:not([data-kind="system"]) { display: none; }
 
 
-/* ------------------------------------------------------------------ landing (logged out, no projects) */
-.app[data-view="landing"] { grid-template-columns: minmax(0, 1fr); }
-.app[data-view="landing"] .sidebar { display: none; }
-.app[data-view="landing"] .content { overflow-x: clip; } /* full-bleed decoration; clip keeps the nav sticky */
+/* ------------------------------------------------------------------ landing (logged out, no projects) and login */
+.app:is([data-view="landing"], [data-view="login"]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.app:is([data-view="landing"], [data-view="login"]) .sidebar { display: none; }
+.app:is([data-view="landing"], [data-view="login"]) .content { overflow-x: clip; } /* full-bleed decoration; clip keeps the nav sticky */
 .site-nav {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px; height: 60px;
   padding: 0 max(20px, calc((100% - 1120px) / 2 + 24px));
@@ -1029,6 +1029,59 @@ button.statusline-item:hover { color: var(--text); }
 .l-foot { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; margin-top: 56px; padding: 22px 0 32px; border-top: 1px solid var(--line); font-size: 13px; }
 .l-foot a { padding: 4px 8px; }
 
+/* login: a short pitch beside the login card, on the landing page's grid and glow */
+.login-wrap { position: relative; isolation: isolate; flex: 1; display: flex; align-items: center; width: 100%; padding: 40px 24px; }
+.login-wrap::before {
+  content: ""; position: absolute; z-index: -1; top: 0; left: 50%; translate: -50% 0; width: 100vw; height: 560px;
+  background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 40px 40px; background-position: center -1px;
+  mask-image: radial-gradient(ellipse 68% 82% at 32% 10%, #000 25%, transparent 100%);
+}
+.login-wrap::after {
+  content: ""; position: absolute; z-index: -1; width: min(820px, 100vw); height: 520px; top: -210px; left: 28%; translate: -50% 0;
+  background: radial-gradient(closest-side, var(--accent-soft), transparent); filter: blur(26px);
+}
+.login-split { width: 100%; max-width: 1040px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 420px); gap: 56px; align-items: center; }
+.login-pitch { min-width: 0; }
+.login-headline { text-wrap: balance; font-size: clamp(32px, 4.4vw, 48px); line-height: 1.04; letter-spacing: -0.04em; font-weight: 680; max-width: 14ch; }
+.login-headline .accent-text { display: block; }
+.login-pitch .lede { font-size: 16px; max-width: 38ch; }
+.login-mini {
+  margin-top: 32px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  box-shadow: var(--shadow), 0 32px 96px -34px var(--accent-soft);
+}
+.login-mini .mock-bar { height: 40px; padding: 0 12px; font-size: 12.5px; }
+.login-mini .mock-code { border-right: 0; padding: 14px 16px; font-size: clamp(10.5px, 1.2vw, 12px); } /* the longest line fits from 901px */
+.login-mini-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px;
+  border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--text-2);
+}
+.login-mini-live { display: inline-flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.login-mini-live .mono { color: var(--accent-text); overflow: hidden; text-overflow: ellipsis; }
+.login-mini-meta { font: 11.5px var(--mono); color: var(--text-3); white-space: nowrap; }
+
+.login-sheet { width: 100%; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+.login-sheet-head { padding: 22px 24px 0; }
+.login-sheet-head h1 { font-size: 20px; letter-spacing: -0.02em; font-weight: 650; }
+.login-sheet-head p { margin-top: 4px; font-size: 13.5px; }
+.login-sheet-body { display: flex; flex-direction: column; gap: 16px; padding: 20px 24px 24px; }
+.login-sheet-body .form { gap: 14px; }
+.login-sheet-body .input { min-height: 40px; background: var(--bg); }
+.login-sheet-body .input[aria-invalid="true"] { border-color: var(--danger); }
+.login-sheet .error {
+  padding: 10px 12px; border-radius: var(--radius-sm); font-size: 13px; line-height: 1.45;
+  border: 1px solid color-mix(in srgb, var(--danger) 38%, transparent); background: var(--danger-soft);
+}
+.login-btn { width: 100%; min-height: 40px; font-size: 14px; }
+.login-or { display: flex; align-items: center; gap: 12px; color: var(--text-3); font-size: 12px; font-weight: 500; }
+.login-or::before, .login-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.login-help { display: grid; gap: 8px; padding: 14px 24px 16px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.login-help p { display: flex; align-items: flex-start; gap: 9px; }
+.login-help .icon { width: 14px; height: 14px; margin-top: 3px; flex: none; color: var(--text-3); }
+.login-help strong { color: var(--text); font-weight: 600; }
+.login-foot { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+.login-foot .l-foot { margin-top: 0; }
+
 /* ------------------------------------------------------------------ small screens */
 @media (max-width: 900px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -1044,6 +1097,13 @@ button.statusline-item:hover { color: var(--text); }
   .landing { padding: 0 16px; }
   .site-nav { padding: 0 16px; }
   .site-links { display: none; }
+  .login-wrap { padding: 36px 16px 72px; align-items: flex-start; }
+  .login-split { grid-template-columns: minmax(0, 1fr); gap: 24px; max-width: 440px; }
+  .login-pitch { text-align: center; }
+  .login-headline { max-width: none; font-size: clamp(26px, 7vw, 34px); }
+  .login-pitch .lede { margin-inline: auto; font-size: 14.5px; }
+  .login-mini { display: none; }
+  .login-foot { padding: 0 16px; }
   .l-hero { padding-top: 56px; }
   .mock-body { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
   .mock-files { display: none; }
@@ -1078,6 +1138,9 @@ button.statusline-item:hover { color: var(--text); }
   .site-tab .icon { display: none; }
   .cli-box { width: 100%; }
   .site-start { display: none; }
+  .login-sheet-head { padding: 18px 18px 0; }
+  .login-sheet-body { padding: 16px 18px 20px; }
+  .login-help { padding: 12px 18px 14px; }
   .mock-bar .mock-status { display: none; }
   .mock-body { grid-template-columns: minmax(0, 1fr); min-height: 0; }
   .mock-code { display: none; }
