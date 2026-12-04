@@ -4,7 +4,8 @@
 import type { Context, Hono } from "hono";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { appUrl, type Config, paths } from "./config.ts";
+import { appUrl, type Config, paths, rootUrl } from "./config.ts";
+import { inviteMail, sendMail } from "./mail.ts";
 import { type Account, type AiAccountRow, type App, ORG_ROLES, orgLock, type OrgRole, SITE_ADMIN, type Store, type Token } from "./store.ts";
 import { credits as toCredits, ledgerEntry, ledgerPage, nextPeriod, period, periodStart } from "./credits.ts";
 import type { Runtime } from "./runtime.ts";
@@ -282,6 +283,30 @@ export function adminRoutes(
     console.log(`cresslet: ${a.disabled_email ?? a.email} role ${on ? SITE_ADMIN : "(none)"} set by ${who}`);
   };
 
+  /** An invite link works this long; copying or resending it starts the time again (same link while it works). */
+  const INVITE_DAYS = 7;
+  /** The invite's link to set a password and log in (`/invite`), or null with password login off. 409 if not an invite. */
+  const inviteLink = async (a: Account) => {
+    if (!cfg.passwordLogin) return null;
+    const secret = await store.inviteSecret(a.id, Date.now() + INVITE_DAYS * 86_400_000);
+    if (!secret) throw new HttpError(409, "only an invited account that hasn't signed in yet has an invite link", "not_invited");
+    return `${rootUrl(cfg)}/invite#token=${a.id}.${secret}`;
+  };
+  /** Emails the invite (`url`: its link). Not sent: why (no mail set up, or Resend refused it); the invite stands. */
+  const emailInvite = async (a: Account, url: string | null, who: string): Promise<{ sent: boolean; error?: string }> => {
+    if (!cfg.mail) return { sent: false, error: "email isn't set up on this server (CRESSLET_RESEND_API_KEY)" };
+    try {
+      await sendMail(cfg.mail, inviteMail({
+        to: a.email, by: who === "operator" ? null : who, server: cfg.domain, setUrl: url, loginUrl: `${rootUrl(cfg)}/login`, github: !!cfg.github, days: INVITE_DAYS,
+      }));
+      console.log(`cresslet: invite email sent to ${a.email}`);
+      return { sent: true };
+    } catch (e) {
+      console.error(`cresslet: invite email to ${a.email} failed: ${(e as Error).message}`);
+      return { sent: false, error: (e as Error).message };
+    }
+  };
+
   app.get("/admin/accounts", async (c) => {
     requireSiteAdmin(c);
     owners.clear();
@@ -290,18 +315,25 @@ export function adminRoutes(
     return c.json({
       totals: { accounts: accounts.length, active: count("active"), invited: count("invited"), disabled: count("disabled"), siteAdmins: accounts.filter((a) => a.siteAdmin).length },
       openSignup: cfg.openSignup,
+      // Invites get an emailed link (mail) to set a password (passwordLogin), else sign in with GitHub.
+      mail: !!cfg.mail,
+      passwordLogin: cfg.passwordLogin,
+      github: !!cfg.github,
       accounts,
     });
   });
 
-  // Invite: sets up an account for this email. They sign in with GitHub (any verified email on their GitHub
-  // account matching), also while signup is closed. No email is sent. `org`, `orgRole`: add it to an organization.
+  // Invite: sets up an account for this email, also while signup is closed. With password login: an invite link
+  // (`inviteUrl`) to set a password and log in, emailed to them when mail is set up (`sendEmail`: false not to;
+  // `email`: whether it went). They can also sign in with GitHub (any verified email on their GitHub account
+  // matching). `org`, `orgRole`: add it to an organization.
   app.post("/admin/accounts", async (c) => {
     const who = requireSiteAdmin(c);
-    const input = await body<{ email?: unknown; siteAdmin?: unknown; org?: unknown; orgRole?: unknown } | null>(c) ?? {};
+    const input = await body<{ email?: unknown; siteAdmin?: unknown; org?: unknown; orgRole?: unknown; sendEmail?: unknown } | null>(c) ?? {};
     const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
     if (!EMAIL_RE.test(email) || email.length > 254) throw new HttpError(400, "valid email required");
     if (input.siteAdmin !== undefined && typeof input.siteAdmin !== "boolean") throw new HttpError(400, "siteAdmin must be true or false");
+    if (input.sendEmail !== undefined && typeof input.sendEmail !== "boolean") throw new HttpError(400, "sendEmail must be true or false");
     let org: { id: string; name: string } | undefined, orgRole: OrgRole = "member";
     if (input.org != null) {
       org = typeof input.org === "string" ? await store.orgByName(input.org) : undefined;
@@ -324,8 +356,27 @@ export function adminRoutes(
       return a;
     });
     console.log(`cresslet: ${email} invited by ${who}${input.siteAdmin === true ? " as site admin" : ""}${org ? `, ${orgRole} of org ${org.name}` : ""}`);
+    const inviteUrl = await inviteLink(acct);
+    const sent = input.sendEmail === false ? { sent: false } : await emailInvite(acct, inviteUrl, who);
     owners.clear();
-    return c.json({ account: await accountRowById(acct.id) }, 201);
+    return c.json({ account: await accountRowById(acct.id), inviteUrl, email: sent }, 201);
+  });
+
+  // An invite's link again (the same one while it works; it then works another INVITE_DAYS), for a site admin to
+  // send themselves; `send`: true emails it too. 409 `not_invited` once the account has signed in.
+  app.post("/admin/accounts/:id/invite", async (c) => {
+    const who = requireSiteAdmin(c);
+    const a = await getAccount(c.req.param("id"));
+    const input = await body<{ send?: unknown } | null>(c) ?? {};
+    if (input.send !== undefined && typeof input.send !== "boolean") throw new HttpError(400, "send must be true or false");
+    await stillSiteAdmin(cfg, store, c);
+    if (!a.invited_at || a.disabled_at) throw new HttpError(409, "only an invited account that hasn't signed in yet can get its invite again", "not_invited");
+    if (!input.send && !cfg.passwordLogin) {
+      throw new HttpError(400, "password login is off on this server (CRESSLET_PASSWORD_LOGIN): invites have no link, they sign in with GitHub", "password_login_disabled");
+    }
+    const inviteUrl = await inviteLink(a);
+    const email = input.send ? await emailInvite(a, inviteUrl, who) : { sent: false };
+    return c.json({ inviteUrl, email });
   });
 
   // `siteAdmin`: grant or remove the role. `disabled`: true signs it out everywhere and blocks login, tokens and

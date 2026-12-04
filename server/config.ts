@@ -124,6 +124,12 @@ export interface Config {
    * bring their own Anthropic API key, as before.
    */
   ai: AiConfig | null;
+  /**
+   * Outgoing email (server/mail.ts) through Resend's HTTP API (`CRESSLET_RESEND_API_KEY`): invite emails with a
+   * link to set a password. `from`: `CRESSLET_MAIL_FROM` (a sender on a domain verified in Resend). Null = off: a
+   * site admin copies the invite link from the Users page and sends it themselves.
+   */
+  mail: { apiKey: string; from: string; baseUrl: string } | null;
   limits: {
     deployBytes: number;
     deployFiles: number;
@@ -229,6 +235,13 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
         creditsPerUsd: num("CRESSLET_AI_CREDITS_PER_USD", 100),
         monthlyCredits: num("CRESSLET_AI_MONTHLY_CREDITS", 0),
         maxConcurrent: num("CRESSLET_AI_MAX_CONCURRENT", 2),
+      }
+      : null,
+    mail: process.env.CRESSLET_RESEND_API_KEY
+      ? {
+        apiKey: process.env.CRESSLET_RESEND_API_KEY,
+        from: process.env.CRESSLET_MAIL_FROM?.trim() || `Cresslet <noreply@${env("CRESSLET_DOMAIN", "localhost")}>`,
+        baseUrl: env("CRESSLET_RESEND_API_URL", "https://api.resend.com").replace(/\/+$/, ""),
       }
       : null,
     pages: {

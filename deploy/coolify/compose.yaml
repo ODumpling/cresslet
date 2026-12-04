@@ -51,6 +51,9 @@ services:
       CRESSLET_AI_MONTHLY_CREDITS: ${CRESSLET_AI_MONTHLY_CREDITS:-0}
       CRESSLET_AI_CREDITS_PER_USD: ${CRESSLET_AI_CREDITS_PER_USD:-100}
       CRESSLET_AI_MAX_CONCURRENT: ${CRESSLET_AI_MAX_CONCURRENT:-2}
+      # Invite emails through Resend (a link to set a password): off while the key is empty.
+      CRESSLET_RESEND_API_KEY: ${CRESSLET_RESEND_API_KEY:-}
+      CRESSLET_MAIL_FROM: ${CRESSLET_MAIL_FROM:-}
       # Behind Cloudflare: cf-connecting-ip, so per-IP limits see clients, not Traefik.
       CRESSLET_CLIENT_IP_HEADER: ${CRESSLET_CLIENT_IP_HEADER:-}
       # Abuse limits sized for a small shared host (4 vCPU, 8 GB, ~70 GB disk; the server's own

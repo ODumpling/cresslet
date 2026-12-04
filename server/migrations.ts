@@ -389,6 +389,18 @@ async function environments(db: Db) {
   await addCol("page_sessions", "env_id", "TEXT");
 }
 
+/**
+ * Invite links (server/admin.ts): an invited account's one-time link secret, sealed (server/secretbox.ts, so a site
+ * admin can copy the same link again), and when it expires. Both cleared once the account gets a token.
+ */
+async function inviteLinks(db: Db) {
+  const big = db.dialect === "postgres" ? "BIGINT" : "INTEGER";
+  for (const [col, def] of [["invite_secret", "TEXT"], ["invite_expires_at", big]]) {
+    if (db.dialect === "postgres") await db.exec(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ${col} ${def}`);
+    else if (!(await cols(db, "accounts")).includes(col)) await db.exec(`ALTER TABLE accounts ADD COLUMN ${col} ${def}`);
+  }
+}
+
 /** Every migration, oldest first. Append only. */
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: "baseline", up: baseline },
@@ -404,6 +416,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 11, name: "passwords", up: passwords },
   { version: 12, name: "live_link", up: liveLink },
   { version: 13, name: "environments", up: environments },
+  { version: 14, name: "invite_links", up: inviteLinks },
 ];
 
 /** Tables in foreign-key order (parents first), for copying between databases. */

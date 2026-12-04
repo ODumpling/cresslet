@@ -356,6 +356,27 @@ test("site admin invites: closed signup, any verified email links; disabled acco
   assert.equal((await t.json("/v1/me", { headers: bearer(back.body.token) })).status, 200);
 }, { openSignup: false }));
 
+test("GitHub linking an invite that set its password from the invite link keeps both logins", withServer(async (t) => {
+  const inv = await t.json("/v1/admin/accounts", { method: "POST", headers: bearer("adm"), body: '{"email":"octo@example.com"}' });
+  assert.equal(inv.status, 201);
+  const token = new URL(inv.body.inviteUrl).hash.replace(/^#token=/, "");
+  const accepted = await t.json("/v1/auth/invite", { method: "POST", body: JSON.stringify({ token, password: "from-invite-1" }) });
+  assert.equal(accepted.status, 200);
+  const d = await deviceLogin(t, octo);
+  assert.equal(d.body.account.id, inv.body.account.id);
+  assert.equal(d.body.account.github, "octo");
+  assert.equal(d.body.account.password, true);
+  // The invite's session stays; the password logs in.
+  assert.equal((await t.json("/v1/me", { headers: bearer(accepted.body.token) })).status, 200);
+  const pw = (password: string) => t.json("/v1/auth/password", { method: "POST", body: JSON.stringify({ email: "octo@example.com", password }) });
+  assert.equal((await pw("from-invite-1")).status, 200);
+  // Changed in Settings: still both.
+  const set = await t.json("/v1/me/password", { method: "PUT", headers: bearer(d.body.token), body: '{"password":"changed-22","currentPassword":"from-invite-1"}' });
+  assert.equal(set.status, 200);
+  assert.equal((await pw("changed-22")).status, 200);
+  assert.equal((await deviceLogin(t, octo)).body.account.password, true);
+}));
+
 test("GitHub linking an operator-created account drops the password set before it (not proven theirs)", withServer(async (t) => {
   const pre = await t.json("/v1/accounts", { method: "POST", headers: bearer("adm"), body: '{"email":"octo@example.com","password":"operator-set-1"}' });
   assert.equal(pre.status, 201);

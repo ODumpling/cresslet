@@ -42,9 +42,16 @@ export async function verifyPassword(password: string, hash: string | null | und
 /**
  * The account's password hash, or null if it has none (or one set before its GitHub link). Stored as
  * `<GitHub id when set>:<hash>` (Store.setPasswordHash): a GitHub link by a server without passwords (a rollback)
- * doesn't drop the column, so a password set before the link must stop counting after it.
+ * doesn't drop the column, so a password set before the link must stop counting after it. `email:<hash>`: set from
+ * an invite link (proof of the email, as GitHub's verified email is), so it counts with or without a GitHub link. A
+ * server from before invite links (a rollback) reads that prefix as another GitHub id's: no password there.
  */
 export function accountPassword(a: { password_hash: string | null; github_id: number | null }): string | null {
   const s = a.password_hash, i = s?.indexOf(":") ?? -1;
-  return s && i >= 0 && s.slice(0, i) === String(a.github_id ?? "") ? s.slice(i + 1) : null;
+  if (!s || i < 0) return null;
+  const bound = s.slice(0, i);
+  return bound === EMAIL_PROVEN || bound === String(a.github_id ?? "") ? s.slice(i + 1) : null;
 }
+
+/** accountPassword's binding for a password set by whoever proved the account's email (an invite link). */
+export const EMAIL_PROVEN = "email";

@@ -15,6 +15,7 @@ import { Route as AdminOrgsRouteImport } from './routes/admin-orgs'
 import { Route as AdminUsersRouteImport } from './routes/admin-users'
 import { Route as ArtifactsRouteImport } from './routes/artifacts'
 import { Route as CliRouteImport } from './routes/cli'
+import { Route as InviteRouteImport } from './routes/invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PagesRouteImport } from './routes/pages'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -68,6 +69,11 @@ const ArtifactsRoute = ArtifactsRouteImport.update({
 const CliRoute = CliRouteImport.update({
   id: '/cli',
   path: '/cli',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteRoute = InviteRouteImport.update({
+  id: '/invite',
+  path: '/invite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -199,6 +205,7 @@ export interface FileRoutesByFullPath {
   '/admin-users': typeof AdminUsersRoute
   '/artifacts': typeof ArtifactsRoute
   '/cli': typeof CliRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/pages': typeof PagesRoute
   '/settings': typeof SettingsRouteWithChildren
@@ -231,6 +238,7 @@ export interface FileRoutesByTo {
   '/admin-users': typeof AdminUsersRoute
   '/artifacts': typeof ArtifactsRoute
   '/cli': typeof CliRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/pages': typeof PagesRoute
   '/admin-credits/$id': typeof AdminCreditsIdRoute
@@ -262,6 +270,7 @@ export interface FileRoutesById {
   '/admin-users': typeof AdminUsersRoute
   '/artifacts': typeof ArtifactsRoute
   '/cli': typeof CliRoute
+  '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/pages': typeof PagesRoute
   '/settings': typeof SettingsRouteWithChildren
@@ -296,6 +305,7 @@ export interface FileRouteTypes {
     | '/admin-users'
     | '/artifacts'
     | '/cli'
+    | '/invite'
     | '/login'
     | '/pages'
     | '/settings'
@@ -328,6 +338,7 @@ export interface FileRouteTypes {
     | '/admin-users'
     | '/artifacts'
     | '/cli'
+    | '/invite'
     | '/login'
     | '/pages'
     | '/admin-credits/$id'
@@ -358,6 +369,7 @@ export interface FileRouteTypes {
     | '/admin-users'
     | '/artifacts'
     | '/cli'
+    | '/invite'
     | '/login'
     | '/pages'
     | '/settings'
@@ -391,6 +403,7 @@ export interface RootRouteChildren {
   AdminUsersRoute: typeof AdminUsersRoute
   ArtifactsRoute: typeof ArtifactsRoute
   CliRoute: typeof CliRoute
+  InviteRoute: typeof InviteRoute
   LoginRoute: typeof LoginRoute
   PagesRoute: typeof PagesRoute
   SettingsRoute: typeof SettingsRouteWithChildren
@@ -448,6 +461,13 @@ declare module '@tanstack/react-router' {
       path: '/cli'
       fullPath: '/cli'
       preLoaderRoute: typeof CliRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite': {
+      id: '/invite'
+      path: '/invite'
+      fullPath: '/invite'
+      preLoaderRoute: typeof InviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -671,6 +691,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminUsersRoute: AdminUsersRoute,
   ArtifactsRoute: ArtifactsRoute,
   CliRoute: CliRoute,
+  InviteRoute: InviteRoute,
   LoginRoute: LoginRoute,
   PagesRoute: PagesRoute,
   SettingsRoute: SettingsRouteWithChildren,

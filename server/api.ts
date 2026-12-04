@@ -666,7 +666,8 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
   });
 
   // ---- email + password login (server/passwords.ts). No signup this way: nothing here proves who owns an email, and
-  // emails pick site admins, invites and GitHub links. An account gets a password in Settings or from the operator.
+  // emails pick site admins, invites and GitHub links. An account gets a password from its invite link, in Settings
+  // or from the operator.
   if (cfg.passwordLogin) {
     const byIp = new RateLimit(30, 10 * 60_000, { hits: store, bucket: "password_ip" });
     const byEmail = new RateLimit(10, 10 * 60_000, { hits: store, bucket: "password_email" });
@@ -692,6 +693,44 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
       } catch (e) {
         if (e instanceof AccountDisabledError) throw new HttpError(403, "this account is disabled; ask a site admin", "account_disabled");
         if (e instanceof PasswordChangedError) throw new HttpError(409, "the password changed meanwhile: try again", "conflict");
+        throw e;
+      }
+    });
+
+    // Invite links (server/admin.ts, /invite#token=<account id>.<secret>): whoever has one sets the invite's
+    // password and is logged in. The link proves the email the way a site admin chose to deliver it (by email, or by
+    // hand). Works once; tries limited per client, like logins.
+    const invites = new RateLimit(30, 10 * 60_000, { hits: store, bucket: "invite_ip" });
+    const badInvite = () => new HttpError(410, "this invite link is wrong, used or expired: ask whoever invited you for a new one", "invite_invalid");
+    const inviteFor = async (c: Context<Env>, token: unknown) => {
+      if (!await invites.take(ipKey(clientIp(c)))) throw new HttpError(429, "too many tries, wait a few minutes", "rate_limited");
+      const [accountId, secret] = typeof token === "string" && token.length <= 200 ? token.split(".") : [];
+      const a = accountId && secret ? await store.inviteBySecret(accountId, secret) : undefined;
+      if (!a) throw badInvite();
+      return a;
+    };
+
+    // Which invite a link is for: `{email, github}` (whether GitHub login is on, as another way in).
+    app.post("/auth/invite/check", async (c) => {
+      const a = await inviteFor(c, (await body<{ token?: unknown } | null>(c))?.token);
+      return c.json({ email: a.email, expiresAt: new Date(a.invite_expires_at!).toISOString(), github: !!cfg.github });
+    });
+
+    // Accepts it: `{token, password}` sets the password, uses up the link and logs in (as /auth/password does).
+    app.post("/auth/invite", async (c) => {
+      const input = await body<{ token?: unknown; password?: unknown } | null>(c) ?? {};
+      const problem = passwordProblem(input.password);
+      if (problem) throw new HttpError(400, problem);
+      const a = await inviteFor(c, input.token);
+      const account = await store.acceptAccountInvite(a, await hashPassword(input.password as string));
+      if (!account) throw badInvite();
+      try {
+        const { token } = await store.issueToken(account.id, { name: "Studio (password login)", passwordHash: account.password_hash! });
+        console.log(`cresslet: ${account.email} accepted their invite`);
+        return loggedIn(c, account, token);
+      } catch (e) {
+        if (e instanceof AccountDisabledError) throw new HttpError(403, "this account is disabled; ask a site admin", "account_disabled");
+        if (e instanceof PasswordChangedError) throw new HttpError(409, "the password changed meanwhile: log in with it", "conflict");
         throw e;
       }
     });
