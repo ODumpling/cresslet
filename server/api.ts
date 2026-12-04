@@ -1505,7 +1505,8 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
   });
 
   // Invite by email: the account with that email accepts it (GET /v1/me/invites). No email is sent, and
-  // the response is the same whether or not such an account exists yet.
+  // the response is the same whether or not such an account exists yet. An artifact is shared at once instead:
+  // an account with that email gets access now (`{collaborator}`), else when it's created (`{invite}`).
   app.post("/apps/:name/collaborators", async (c) => {
     const a = await manage(c);
     const input = await body<{ email?: unknown; role?: unknown } | null>(c) ?? {};
@@ -1524,8 +1525,16 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
       if (!invites.some((i) => i.email === email) && invites.length + (await store.collaborators(a.id)).length >= MAX_COLLABORATORS) {
         throw new HttpError(400, `at most ${MAX_COLLABORATORS} collaborators and invites per app`);
       }
+      if (a.kind === "page" && invitee && !invitee.disabled_at) {
+        await store.grantUnderInviteLock(a.id, invitee.id, email, role);
+        return { granted: invitee };
+      }
       return await store.invite(a.id, email, role, c.get("account")!.id);
     });
+    if ("granted" in r) {
+      const x = (await store.collaborators(a.id)).find((p) => p.account_id === r.granted.id)!;
+      return c.json({ collaborator: { ...person({ id: x.account_id, email: x.email, github_login: x.github_login }), role: x.role, createdAt: iso(x.created_at) } }, 201);
+    }
     return c.json({ invite: await inviteView(r.invite) }, r.created ? 201 : 200);
   });
 
@@ -1569,6 +1578,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
   // ---- invites to the calling account (matched by its email)
   app.get("/me/invites", async (c) => {
     const acct = accountWide(c, "read");
+    await store.claimPageInvites(acct.id); // artifacts' need no accepting (normally claimed at login already)
     return c.json({
       invites: await Promise.all((await store.invitesFor(acct.email)).map(async (i) => ({ ...await inviteView(i), app: i.app_name }))),
     });

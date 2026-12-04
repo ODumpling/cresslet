@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createServer } from "../server/main.ts";
 import { loadConfig, paths } from "../server/config.ts";
 import { pruneOldPageVersions } from "../server/deploys.ts";
+import { MIGRATIONS } from "../server/migrations.ts";
 
 const DAY = 86_400_000;
 
@@ -240,8 +241,12 @@ test("pages: link pages aren't indexed; private pages need a signed-in owner or 
     const stranger = await t.account("x@b.co");
     assert.equal((await signIn(stranger)).status, 403);
     const viewer = await t.account("v@b.co");
-    const inv = (await t.send("POST", `/v1/apps/${priv.name}/collaborators`, owner, { email: "v@b.co" })).body.invite;
-    await t.send("POST", `/v1/me/invites/${inv.id}/accept`, viewer, {});
+    // Shared at once: nothing to accept.
+    const shared = await t.send("POST", `/v1/apps/${priv.name}/collaborators`, owner, { email: "V@b.co" });
+    assert.equal(shared.status, 201);
+    assert.deepEqual([shared.body.collaborator.email, shared.body.collaborator.role, shared.body.invite], ["v@b.co", "viewer", undefined]);
+    assert.deepEqual((await t.send("GET", "/v1/me/invites", viewer)).body.invites, []);
+    assert.equal((await t.send("POST", `/v1/apps/${priv.name}/collaborators`, owner, { email: "v@b.co" })).status, 409);
     assert.deepEqual((await t.send("GET", "/v1/pages", viewer)).body.pages.map((p: { name: string; access: string }) => [p.name, p.access]), [[priv.name, "viewer"]]);
     const vs = await signIn(viewer);
     assert.equal(vs.status, 303);
@@ -257,6 +262,50 @@ test("pages: link pages aren't indexed; private pages need a signed-in owner or 
     await t.send("PATCH", `/v1/pages/${priv.name}`, owner, { visibility: "private" });
     assert.equal((await t.visit(priv.name)).status, 302);
     assert.equal((await t.visit(priv.name, "/", s.cookie)).status, 200);
+  } finally {
+    await t.srv.close();
+    await rm(t.dataDir, { recursive: true, force: true });
+  }
+});
+
+test("pages: sharing needs no accepting; an email with no account gets access when it logs in; apps still invite", async () => {
+  const t = await setup();
+  try {
+    const owner = await t.account("o@b.co");
+    const page = (await t.send("POST", "/v1/pages", owner, { html: "hi", visibility: "private" })).body.page;
+    // No account yet: pending, claimed on its first token (no accept call).
+    const pending = await t.send("POST", `/v1/apps/${page.name}/collaborators`, owner, { email: "new@b.co", role: "admin" });
+    assert.equal(pending.status, 201);
+    assert.equal(pending.body.invite.email, "new@b.co");
+    const fresh = await t.account("new@b.co");
+    assert.deepEqual((await t.send("GET", "/v1/pages", fresh)).body.pages.map((p: { name: string; access: string }) => [p.name, p.access]), [[page.name, "admin"]]);
+    const list = (await t.send("GET", `/v1/apps/${page.name}/collaborators`, owner)).body;
+    assert.deepEqual(list.invites, []);
+    assert.deepEqual(list.collaborators.map((c: { email: string; role: string }) => [c.email, c.role]), [["new@b.co", "admin"]]);
+    // An admin collaborator shares it on too, at once.
+    await t.account("third@b.co");
+    assert.equal((await t.send("POST", `/v1/apps/${page.name}/collaborators`, fresh, { email: "third@b.co" })).body.collaborator.role, "viewer");
+
+    // Pending invites from before: the migration grants those whose email has an account (not the owner's own).
+    await t.account("later@b.co");
+    const db = t.srv.store.db;
+    const pageId = (await db.get<{ id: string }>("SELECT id FROM apps WHERE name = ?", page.name))!.id;
+    for (const [n, email] of [["inv_m1", "later@b.co"], ["inv_m2", "nobody@b.co"], ["inv_m3", "o@b.co"]]) {
+      await db.run("INSERT INTO invites (id, app_id, email, role, invited_by, created_at) VALUES (?, ?, ?, 'viewer', NULL, 1)", n, pageId, email);
+    }
+    const m15 = MIGRATIONS.find((m) => m.name === "page_invites_granted")!;
+    await m15.up(db);
+    assert.deepEqual((await t.send("GET", `/v1/apps/${page.name}/collaborators`, owner)).body.invites.map((i: { email: string }) => i.email), ["nobody@b.co"]);
+    assert.ok((await t.send("GET", `/v1/apps/${page.name}/collaborators`, owner)).body.collaborators.some((c: { email: string }) => c.email === "later@b.co"));
+
+    // Apps keep the invite to accept.
+    const appOwner = await t.account("a@b.co");
+    const other = await t.account("someone@b.co");
+    assert.equal((await t.send("POST", "/v1/deploys", appOwner, { app: "shop", files: [{ path: "index.html", data: "hi" }] })).status, 201);
+    const inv = await t.send("POST", "/v1/apps/shop/collaborators", appOwner, { email: "someone@b.co" });
+    assert.ok(inv.body.invite);
+    assert.equal((await t.send("GET", "/v1/apps/shop", other)).status, 403);
+    assert.equal((await t.send("GET", "/v1/me/invites", other)).body.invites.length, 1);
   } finally {
     await t.srv.close();
     await rm(t.dataDir, { recursive: true, force: true });

@@ -285,7 +285,10 @@ export interface Collaborator {
   created_at: number;
 }
 
-/** Pending until the account with this email (from GitHub, or set by the operator) accepts it. */
+/**
+ * Pending until the account with this email (from GitHub, or set by the operator) accepts it. An artifact's needs no
+ * accepting: it waits only until that account exists, and becomes access when it gets a token (claimPageInvites).
+ */
 export interface Invite {
   id: string;
   app_id: string;
@@ -729,6 +732,7 @@ export class Store implements RateHits {
         "UPDATE accounts SET invited_at = NULL, invite_secret = NULL, invite_expires_at = NULL WHERE id = ? AND invited_at IS NOT NULL", accountId,
       );
     });
+    await this.claimPageInvites(accountId);
     return { token, info };
   }
   /** Looks up a token and records its use (at most once a minute, to spare writes). */
@@ -1231,15 +1235,41 @@ export class Store implements RateHits {
   acceptInvite(inv: Invite, accountId: string): Promise<boolean> {
     return this.serialized(inviteLock(inv.app_id), async () => {
       if (!(await this.db.run("DELETE FROM invites WHERE id = ?", inv.id)).changes) return false;
-      await this.db.run(
-        `INSERT INTO collaborators (app_id, account_id, role, created_at)
-         SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS BIGINT)
-         WHERE NOT EXISTS (SELECT 1 FROM apps WHERE id = ? AND account_id = ? AND org_id IS NULL)
-         ON CONFLICT (app_id, account_id) DO UPDATE SET role = excluded.role`,
-        inv.app_id, accountId, inv.role, Date.now(), inv.app_id, accountId,
-      );
+      await this.#addCollaborator(inv.app_id, accountId, inv.role);
       return true;
     });
+  }
+  /**
+   * Shares an artifact with an existing account straight away (no invite to accept): it becomes a collaborator
+   * with `role`, replacing any pending invite for `email`. The caller holds the app's invite lock.
+   */
+  async grantUnderInviteLock(appId: string, accountId: string, email: string, role: Access) {
+    await this.db.run("DELETE FROM invites WHERE app_id = ? AND email = ?", appId, email.toLowerCase());
+    await this.#addCollaborator(appId, accountId, role);
+  }
+  /**
+   * Turns the pending artifact invites to this account's email into access (artifacts need no accepting: an
+   * invite only waits for the account to exist). Run when it gets a token, so a new account has them at once.
+   */
+  async claimPageInvites(accountId: string) {
+    const a = await this.accountById(accountId);
+    if (!a || a.disabled_at) return;
+    const invs = await this.db.all<Invite>(
+      `SELECT ${INVITE.split(", ").map((c) => `i.${c}`).join(", ")} FROM invites i JOIN apps a ON a.id = i.app_id
+       WHERE i.email = ? AND a.kind = 'page' AND a.deleted_at IS NULL`,
+      a.email,
+    );
+    for (const inv of invs) await this.acceptInvite(inv, accountId);
+  }
+  /** Adds or updates a collaborator, unless the account owns the app itself. */
+  async #addCollaborator(appId: string, accountId: string, role: Access) {
+    await this.db.run(
+      `INSERT INTO collaborators (app_id, account_id, role, created_at)
+       SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS BIGINT)
+       WHERE NOT EXISTS (SELECT 1 FROM apps WHERE id = ? AND account_id = ? AND org_id IS NULL)
+       ON CONFLICT (app_id, account_id) DO UPDATE SET role = excluded.role`,
+      appId, accountId, role, Date.now(), appId, accountId,
+    );
   }
   async declineInvite(inviteId: string) {
     await this.db.run("DELETE FROM invites WHERE id = ?", inviteId);
