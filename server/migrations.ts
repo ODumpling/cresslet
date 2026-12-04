@@ -401,6 +401,21 @@ async function inviteLinks(db: Db) {
   }
 }
 
+/**
+ * Artifacts are shared without accepting: pending invites to an artifact whose email has an (enabled) account
+ * become access, as sharing now does at once. Ones whose email has no account yet wait for it (claimPageInvites).
+ */
+async function pageInvitesGranted(db: Db) {
+  const match = `FROM invites i JOIN apps a ON a.id = i.app_id JOIN accounts ac ON ac.email = i.email
+    WHERE a.kind = 'page' AND ac.disabled_at IS NULL`;
+  await db.run(
+    `INSERT INTO collaborators (app_id, account_id, role, created_at)
+     SELECT i.app_id, ac.id, i.role, i.created_at ${match} AND NOT (a.account_id = ac.id AND a.org_id IS NULL)
+     ON CONFLICT (app_id, account_id) DO NOTHING`,
+  );
+  await db.run(`DELETE FROM invites WHERE id IN (SELECT i.id ${match})`);
+}
+
 /** Every migration, oldest first. Append only. */
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: "baseline", up: baseline },
@@ -417,6 +432,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 12, name: "live_link", up: liveLink },
   { version: 13, name: "environments", up: environments },
   { version: 14, name: "invite_links", up: inviteLinks },
+  { version: 15, name: "page_invites_granted", up: pageInvitesGranted },
 ];
 
 /** Tables in foreign-key order (parents first), for copying between databases. */

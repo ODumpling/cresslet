@@ -96,7 +96,7 @@ function SharePage({ name }: { name: string }) {
               : <><Link to="/">Projects</Link>{" / "}{`Share ${name}`}</>}
           </h1>
           <p className="muted" id="share-sub">{artifact
-            ? "Invite accounts to this artifact. Viewers can open it even when it's private; admins can also change it."
+            ? "Share this artifact with accounts: they get access straight away. Viewers can open it even when it's private; admins can also change it."
             : "Invite accounts to this app. Viewers see it; admins can also change it."}</p>
         </div>
       </header>
@@ -127,7 +127,7 @@ function SharePage({ name }: { name: string }) {
                 })}
                 {d.invites.map((i) => (
                   <li className="list-row" key={i.id}>
-                    {who(i.email, `${ACCESS_LABEL[i.role]} · invited ${when(i.createdAt)}`, "pending")}
+                    {who(i.email, `${ACCESS_LABEL[i.role]} · invited ${when(i.createdAt)}${artifact ? " · gets access once they have an account" : ""}`, "pending")}
                     <button className="btn sm" type="button" id={`cancel-${i.id}`} aria-label={`Cancel invite for ${i.email}`} onClick={() => void cancelInvite(i)}>Cancel invite</button>
                   </li>
                 ))}
@@ -138,7 +138,7 @@ function SharePage({ name }: { name: string }) {
       <OrgBlock name={name} data={org.data} alive={alive} reload={() => Promise.all([people.reload(), org.reload()])} />
       <section className="block" aria-labelledby="invite-form-title">
         {/* only the owner and admins may share: hidden until the list loads */}
-        <InviteForm name={name} hidden={!d} alive={alive} reload={people.reload}
+        <InviteForm name={name} artifact={!!artifact} hidden={!d} alive={alive} reload={people.reload}
           viewerText={artifact ? VIEWER_PAGE : VIEWER_APP}
           adminText={artifact ? ADMIN_PAGE : noDomains ? ADMIN_APP.replace(/,? domains\b/, "") : ADMIN_APP} />
       </section>
@@ -254,8 +254,10 @@ function OrgForm({ name, data: { app, orgs }, alive, reload }: { name: string; d
   );
 }
 
-function InviteForm({ name, hidden, alive, reload, viewerText, adminText }: {
+function InviteForm({ name, artifact, hidden, alive, reload, viewerText, adminText }: {
   name: string;
+  /** An artifact: shared at once (an account with that email gets access now, else once it exists). */
+  artifact: boolean;
   hidden: boolean;
   alive: RefObject<boolean>;
   reload: () => Promise<boolean>;
@@ -273,8 +275,12 @@ function InviteForm({ name, hidden, alive, reload, viewerText, adminText }: {
     setError("");
     setSending(true);
     try {
-      const r = await api<{ invite: { email: string; role: API.Access } }>(appPath(name, "/collaborators"), json("POST", { email, role }));
-      toast(`Invited ${r.invite.email} as ${ACCESS_LABEL[r.invite.role]!.toLowerCase()}`);
+      type Added = { email: string; role: API.Access };
+      const r = await api<{ invite: Added } | { collaborator: Added }>(appPath(name, "/collaborators"), json("POST", { email, role }));
+      const added = "collaborator" in r ? r.collaborator : r.invite;
+      const as = ACCESS_LABEL[added.role]!.toLowerCase();
+      toast("collaborator" in r ? `Shared with ${added.email} as ${as}`
+        : artifact ? `Shared with ${added.email} as ${as}: they get access once they have an account` : `Invited ${added.email} as ${as}`);
       if (!alive.current) return;
       setEmail("");
       setRole("viewer");
@@ -297,7 +303,9 @@ function InviteForm({ name, hidden, alive, reload, viewerText, adminText }: {
         <label htmlFor="invite-email">Email</label>
         <input className="input" id="invite-email" type="email" required maxLength={254} autoComplete="off" spellCheck={false} aria-describedby="invite-email-hint"
           value={email} onChange={(e) => setEmail(e.target.value)} />
-        <p className="muted small" id="invite-email-hint">The email on their Cresslet account (shown in their Settings). They accept the invite when they log in; no email is sent.</p>
+        <p className="muted small" id="invite-email-hint">{artifact
+          ? "The email on their Cresslet account (shown in their Settings). They get access right away, nothing to accept; no email is sent."
+          : "The email on their Cresslet account (shown in their Settings). They accept the invite when they log in; no email is sent."}</p>
       </div>
       <div className="field">
         <label htmlFor="invite-role">Role</label>
@@ -307,7 +315,7 @@ function InviteForm({ name, hidden, alive, reload, viewerText, adminText }: {
         </select>
       </div>
       <FormError id="invite-error" text={error} />
-      <div className="row start"><button className="btn primary" id="invite-send" type="submit" disabled={sending} ref={send}>Send invite</button></div>
+      <div className="row start"><button className="btn primary" id="invite-send" type="submit" disabled={sending} ref={send}>{artifact ? "Share" : "Send invite"}</button></div>
     </form>
   );
 }
