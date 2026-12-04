@@ -1079,6 +1079,7 @@ button.statusline-item:hover { color: var(--text); }
 .login-help p { display: flex; align-items: flex-start; gap: 9px; }
 .login-help .icon { width: 14px; height: 14px; margin-top: 3px; flex: none; color: var(--text-3); }
 .login-help strong { color: var(--text); font-weight: 600; }
+.invite-sheet { max-width: 420px; margin: 0 auto; }
 .login-foot { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 24px; }
 .login-foot .l-foot { margin-top: 0; }
 

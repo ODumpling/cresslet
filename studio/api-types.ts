@@ -327,6 +327,24 @@ export interface AdminAccounts {
     invitedBy?: Owner | null;
   }[];
   openSignup: boolean;
+  /** Invites are emailed (CRESSLET_RESEND_API_KEY). */
+  mail: boolean;
+  /** Invites get a link to set a password (else they sign in with GitHub). */
+  passwordLogin: boolean;
+  github: boolean;
+}
+/** POST /v1/admin/accounts (with `account`), POST /v1/admin/accounts/:id/invite */
+export interface InviteSent {
+  /** Their link to set a password and log in; null with password login off. */
+  inviteUrl: string | null;
+  /** Whether it was emailed, and if not, why (none when not asked to). */
+  email: { sent: boolean; error?: string };
+}
+/** POST /v1/auth/invite/check */
+export interface InviteCheck {
+  email: string;
+  expiresAt: string;
+  github: boolean;
 }
 
 /** GET /v1/admin/orgs */

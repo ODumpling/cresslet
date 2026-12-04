@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type Db, isUniqueViolation, openDb, SqliteDb } from "./db.ts";
 import { migrate } from "./migrations.ts";
 import { SecretBox } from "./secretbox.ts";
+import { EMAIL_PROVEN } from "./passwords.ts";
 import type { Visibility } from "./config.ts";
 
 
@@ -30,10 +31,14 @@ export interface Account {
   disabled_email: string | null;
   disabled_github_id: number | null;
   /**
-   * `<GitHub id when it was set, or "">:<server/passwords.ts hash>` (see accountPassword), or null: no password
+   * `<GitHub id when it was set, "", or "email" (set from an invite link)>:<server/passwords.ts hash>` (see
+   * accountPassword), or null: no password
    * login. Never leaves the server.
    */
   password_hash: string | null;
+  /** While invited: its invite link's secret, sealed (inviteSecret), and when the link expires. */
+  invite_secret: string | null;
+  invite_expires_at: number | null;
 }
 
 /** An account's own defaults; a key left out uses the server's (Config.pages). */
@@ -475,6 +480,8 @@ export class Store implements RateHits {
       disabled_email: null,
       disabled_github_id: null,
       password_hash: null,
+      invite_secret: null,
+      invite_expires_at: null,
     };
     await this.db.run(
       "INSERT INTO accounts (id, email, created_at, github_id, github_login, invited_at, invited_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -586,7 +593,11 @@ export class Store implements RateHits {
    * `was` and the caller's token is still live (not revoked by a GitHub link or a disable meanwhile).
    */
   setPasswordHash(accountId: string, hash: string | null, guard?: { was: string | null; tokenId: string }): Promise<boolean> {
-    const set = hash === null ? "password_hash = NULL" : "password_hash = COALESCE(CAST(github_id AS TEXT), '') || ':' || ?";
+    // A change of an email-proven one (`guard`: by someone who knew it) stays email-proven (accountPassword).
+    const bind = guard
+      ? `CASE WHEN password_hash LIKE '${EMAIL_PROVEN}:%' THEN '${EMAIL_PROVEN}' ELSE COALESCE(CAST(github_id AS TEXT), '') END`
+      : "COALESCE(CAST(github_id AS TEXT), '')";
+    const set = hash === null ? "password_hash = NULL" : `password_hash = ${bind} || ':' || ?`;
     const value = hash === null ? [] : [hash];
     return this.serialized(accountLock(accountId), async () => {
       if (!guard) return (await this.db.run(`UPDATE accounts SET ${set} WHERE id = ? AND disabled_at IS NULL`, ...value, accountId)).changes > 0;
@@ -601,15 +612,19 @@ export class Store implements RateHits {
   /**
    * First GitHub login of an account set up by email: links it, and drops the tokens and password issued before (not
    * proven to be this person's), at once under the account's lock (a password login in flight gets no token after).
+   * Unless its password was set from an invite link: whoever set it proved the email too, so it and its sessions stay
+   * (both logins work).
    */
   linkGithubFirst(accountId: string, github: { id: number; login: string }): Promise<Account | undefined> {
     return this.serialized(accountLock(accountId), async () => {
+      const proven = (await this.accountById(accountId))?.password_hash?.startsWith(`${EMAIL_PROVEN}:`) ?? false;
       // Linked meanwhile (another login of this person): what was issued since stays.
       const r = await this.db.run(
-        "UPDATE accounts SET github_id = ?, github_login = ?, password_hash = NULL WHERE id = ? AND disabled_at IS NULL AND github_id IS NULL",
+        `UPDATE accounts SET github_id = ?, github_login = ?${proven ? "" : ", password_hash = NULL"}
+         WHERE id = ? AND disabled_at IS NULL AND github_id IS NULL`,
         github.id, github.login, accountId,
       );
-      if (r.changes) {
+      if (r.changes && !proven) {
         await this.db.run("DELETE FROM tokens WHERE account_id = ?", accountId);
         await this.db.run("UPDATE agent_credentials SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL", Date.now(), accountId);
         this.events.emit("tokens-revoked", accountId, null);
@@ -636,6 +651,47 @@ export class Store implements RateHits {
   }
   accountByEmail(email: string): Promise<Account | undefined> {
     return this.db.get<Account>("SELECT * FROM accounts WHERE email = ?", email.toLowerCase());
+  }
+  /**
+   * An invite's link secret (server/admin.ts): the unexpired one it has, or a new one; either way the link then
+   * expires at `until`. Null if the account isn't an invite (signed in, disabled or linked to GitHub meanwhile).
+   */
+  inviteSecret(accountId: string, until: number): Promise<string | null> {
+    return this.serialized(accountLock(accountId), async () => {
+      const a = await this.accountById(accountId);
+      if (!a?.invited_at || a.disabled_at || a.github_id !== null) return null;
+      const secret = a.invite_secret && (a.invite_expires_at ?? 0) > Date.now()
+        ? this.#box.open(accountId, "invite", a.invite_secret).value
+        : id("inv", 24).slice(4);
+      await this.db.run("UPDATE accounts SET invite_secret = ?, invite_expires_at = ? WHERE id = ?", this.#box.seal(accountId, "invite", secret), until, accountId);
+      return secret;
+    });
+  }
+  /** The invite an unexpired link is for, or undefined (wrong, expired, used, or no longer an invite). */
+  async inviteBySecret(accountId: string, secret: string): Promise<Account | undefined> {
+    const a = await this.accountById(accountId);
+    if (!a?.invited_at || a.disabled_at || a.github_id !== null || !a.invite_secret || (a.invite_expires_at ?? 0) <= Date.now()) return undefined;
+    let want: string;
+    try {
+      want = this.#box.open(accountId, "invite", a.invite_secret).value;
+    } catch {
+      return undefined;
+    }
+    return safeEqual(await sha256(secret), await sha256(want)) ? a : undefined;
+  }
+  /**
+   * Accepts an account invite (`a`, from inviteBySecret): sets its password (a server/passwords.ts hash) and uses up the
+   * link, only if the link is still the one checked and live. The account as it is after, or undefined.
+   */
+  acceptAccountInvite(a: Account, hash: string): Promise<Account | undefined> {
+    return this.serialized(accountLock(a.id), async () => {
+      const r = await this.db.run(
+        `UPDATE accounts SET password_hash = '${EMAIL_PROVEN}:' || ?, invite_secret = NULL, invite_expires_at = NULL
+         WHERE id = ? AND invite_secret = ? AND invite_expires_at > ? AND invited_at IS NOT NULL AND disabled_at IS NULL AND github_id IS NULL`,
+        hash, a.id, a.invite_secret, Date.now(),
+      );
+      return r.changes ? this.accountById(a.id) : undefined;
+    });
   }
   /** Returns the secret (shown once; only its hash is stored) and the token's metadata. */
   async issueToken(
@@ -669,7 +725,9 @@ export class Store implements RateHits {
         if (pw && !(await this.accountById(accountId))?.disabled_at) throw new PasswordChangedError();
         throw new AccountDisabledError();
       }
-      await this.db.run("UPDATE accounts SET invited_at = NULL WHERE id = ? AND invited_at IS NOT NULL", accountId);
+      await this.db.run(
+        "UPDATE accounts SET invited_at = NULL, invite_secret = NULL, invite_expires_at = NULL WHERE id = ? AND invited_at IS NOT NULL", accountId,
+      );
     });
     return { token, info };
   }

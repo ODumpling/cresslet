@@ -15,6 +15,26 @@ import { AdminView, CANCELLED, RefreshButton, RowAction, shownText, useAdminLoad
 type AdminAccount = API.AdminAccounts["accounts"][number];
 const ACCOUNT_STATUS: Record<API.AccountStatus, [string, string]> = { active: ["live", "Active"], invited: ["idle", "Invited"], disabled: ["deleted", "Disabled"] };
 type Filter = "all" | API.AccountStatus;
+
+/** Puts an invite link on the clipboard; if the browser refuses, shows it to copy by hand. */
+async function copyLink(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+    return true;
+  } catch {
+    prompt("Copy the invite link and send it to them:", url);
+    return false;
+  }
+}
+
+/** What happened to an invite's email and link, as a toast. */
+async function inviteToast(email: string, r: API.InviteSent, invited: boolean) {
+  const lead = invited ? `Invited ${email}.` : "";
+  if (r.email.sent) return toast(`${lead} We emailed them a link to set a password and log in.`.trim());
+  if (!r.inviteUrl) return toast(`${lead} They can sign in with GitHub now.`.trim());
+  const why = r.email.error && invited ? ` Email not sent: ${r.email.error}.` : "";
+  if (await copyLink(r.inviteUrl)) toast(`${lead}${why} Invite link copied: send it to them.`.trim());
+}
 /** The filter and search, kept across visits. */
 const adminUsersView: { filter: Filter; q: string } = { filter: "all", q: "" };
 
@@ -46,12 +66,19 @@ function Users({ d, orgs, reload }: { d: API.AdminAccounts; orgs: API.AdminOrg[]
     (!needle || [a.email, a.github, ...a.orgs.map((o) => o.name)].some((v) => v?.toLowerCase().includes(needle))));
 
   const actions = (a: AdminAccount) => {
-    const btn = (label: string, aria: string, run: () => Promise<unknown>, done: string, danger?: boolean) => (
+    const btn = (label: string, aria: string, run: () => Promise<unknown>, done?: string, danger?: boolean) => (
       <RowAction key={label} label={label} aria={`${aria} ${a.email}`} run={run} done={done} danger={danger} after={() => void again()} />
     );
     const patch = (input: { siteAdmin?: boolean; disabled?: boolean }) => () => api(`/v1/admin/accounts/${encodeURIComponent(a.id)}`, json("PATCH", input));
     const me = a.id === accountId, out = [];
     if (a.status === "invited") {
+      const invite = (send: boolean) => async () => {
+        const r = await api<API.InviteSent>(`/v1/admin/accounts/${encodeURIComponent(a.id)}/invite`, json("POST", { send }));
+        if (send && !r.email.sent) throw new Error(`Could not email ${a.email}: ${r.email.error ?? "unknown error"}`);
+        if (!send) await inviteToast(a.email, r, false);
+      };
+      if (d.passwordLogin) out.push(btn("Copy link", "Copy the invite link for", invite(false)));
+      if (d.mail) out.push(btn("Resend email", "Email the invite again to", invite(true), `Emailed the invite to ${a.email} again`));
       out.push(btn("Withdraw invite", "Withdraw the invite for", async () => {
         if (!confirm(`Withdraw the invite for ${a.email}? They won't be able to sign in.`)) throw CANCELLED;
         await api(`/v1/admin/accounts/${encodeURIComponent(a.id)}`, { method: "DELETE" });
@@ -84,10 +111,10 @@ function Users({ d, orgs, reload }: { d: API.AdminAccounts; orgs: API.AdminOrg[]
         <div className="stack">
           <div className="panel">
             <h2>How accounts work</h2>
-            <p className="muted small">{`Everyone signs in with GitHub. ${d.openSignup ? "Signup is open: anyone can create an account." : "Signup is closed: only invited people (and accounts that already exist) can sign in."} Disabling an account signs it out everywhere and blocks its login, tokens and deploys; its sites keep serving until you delete them on the Sites page.`}</p>
+            <p className="muted small">{`${d.passwordLogin && d.github ? "People sign in with GitHub or an email and password." : d.passwordLogin ? "People sign in with an email and password." : "Everyone signs in with GitHub."} ${d.openSignup ? "Signup is open: anyone can create an account." : "Signup is closed: only invited people (and accounts that already exist) can sign in."} Disabling an account signs it out everywhere and blocks its login, tokens and deploys; its sites keep serving until you delete them on the Sites page.`}</p>
           </div>
         </div>
-        <InviteForm key={formKey} orgs={orgs} openSignup={d.openSignup} done={() => {
+        <InviteForm key={formKey} orgs={orgs} d={d} done={() => {
           flushSync(() => setFormKey((k) => k + 1)); // a fresh form, as before the invite
           void again(() => document.getElementById("invite-account-email"));
         }} />
@@ -136,8 +163,15 @@ function Users({ d, orgs, reload }: { d: API.AdminAccounts; orgs: API.AdminOrg[]
   );
 }
 
-/** Invite: sets up the account; they sign in with GitHub using that email (no email is sent). */
-function InviteForm({ orgs, openSignup, done }: { orgs: API.AdminOrg[]; openSignup: boolean; done: () => void }) {
+function inviteHint(d: API.AdminAccounts) {
+  const closed = d.openSignup ? "" : " Works even though signup is closed.";
+  if (!d.passwordLogin) return `They sign in with GitHub, with this as one of their verified emails.${closed} No email is sent: let them know.`;
+  const how = d.mail ? "We email them a link to set a password and log in." : "You get a link to set a password and log in: send it to them (no email is sent: CRESSLET_RESEND_API_KEY isn't set).";
+  return `${how}${d.github ? " They can also sign in with GitHub, with this as a verified email." : ""}${closed}`;
+}
+
+/** Invite: sets up the account, and emails them a link to set a password (or gives the admin the link to send). */
+function InviteForm({ orgs, d, done }: { orgs: API.AdminOrg[]; d: API.AdminAccounts; done: () => void }) {
   const alive = useAlive();
   const [email, setEmail] = useState("");
   const [asAdmin, setAsAdmin] = useState(false);
@@ -150,8 +184,8 @@ function InviteForm({ orgs, openSignup, done }: { orgs: API.AdminOrg[]; openSign
     setErr("");
     setBusy(true);
     try {
-      const r = await api<{ account: { email: string } }>("/v1/admin/accounts", json("POST", { email: email.trim(), siteAdmin: asAdmin, ...(org ? { org, orgRole } : {}) }));
-      toast(`Invited ${r.account.email}. They can sign in with GitHub now.`);
+      const r = await api<API.InviteSent & { account: { email: string } }>("/v1/admin/accounts", json("POST", { email: email.trim(), siteAdmin: asAdmin, ...(org ? { org, orgRole } : {}) }));
+      await inviteToast(r.account.email, r, true);
       if (alive.current) done();
     } catch (x) {
       if (!alive.current) return;
@@ -165,7 +199,7 @@ function InviteForm({ orgs, openSignup, done }: { orgs: API.AdminOrg[]; openSign
   return (
     <form className="panel form grant-form" aria-label="Invite someone" onInput={() => setErr("")} onSubmit={(e) => void submit(e)}>
       <h2>Invite someone</h2>
-      <Field label="Email" htmlFor="invite-account-email" hint={`They sign in with GitHub, with this as one of their verified emails${openSignup ? "" : ", even though signup is closed"}. No email is sent: let them know.`}>
+      <Field label="Email" htmlFor="invite-account-email" hint={inviteHint(d)}>
         <input className="input" id="invite-account-email" type="email" required maxLength={254} autoComplete="off" spellCheck={false} placeholder="name@example.com"
           aria-describedby="invite-account-email-hint" value={email} onChange={(e) => setEmail(e.target.value)} />
       </Field>
