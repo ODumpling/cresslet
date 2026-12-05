@@ -890,6 +890,59 @@ test("AI builder: the repository and branch go to Claude with each message", asy
   assert.equal(api.calls[0].params.system, SYSTEM); // the cached prefix doesn't change
 });
 
+test("attachments: images, PDFs and text files are read; anything else, or too big, is refused saying why", async () => {
+  const { readAttachment, MAX_IMAGE_BYTES } = await import(mod);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);
+  assert.deepEqual(await readAttachment(new File([png], "shot.png", { type: "image/png" })), { name: "shot.png", kind: "image", mediaType: "image/png", data: Buffer.from(png).toString("base64") });
+  assert.deepEqual(await readAttachment(new File(["%PDF-1.7"], "spec.pdf", { type: "application/pdf" })), { name: "spec.pdf", kind: "pdf", data: Buffer.from("%PDF-1.7").toString("base64") });
+  assert.deepEqual(await readAttachment(new File(["a,b\n1,2\n"], "data.csv", { type: "text/csv" })), { name: "data.csv", kind: "text", data: "a,b\n1,2\n" });
+  assert.equal((await readAttachment(new File(["# Notes"], "notes.md"))).kind, "text"); // no MIME type: read as text
+  assert.equal((await readAttachment(new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" }))).kind, "text");
+  await assert.rejects(readAttachment(new File([new Uint8Array([0x50, 0x4b, 3, 4, 0, 0])], "doc.docx")), /isn't an image, a PDF or a text file/);
+  await assert.rejects(readAttachment(new File([new Uint8Array([0xff, 0xfe, 0xfd])], "x.bin")), /isn't an image/);
+  await assert.rejects(readAttachment(new File([" \n"], "blank.txt")), /is empty/);
+  await assert.rejects(readAttachment(new File(["x"], "a.heic", { type: "image/heic" })), /PNG, JPEG, GIF or WebP/);
+  // too big an image: shrunk when it can be, else refused
+  const big = new File([new Uint8Array(MAX_IMAGE_BYTES + 1)], "big.jpg", { type: "image/jpeg" });
+  await assert.rejects(readAttachment(big), /images can be up to/);
+  const shrunk = await readAttachment(big, async () => ({ mediaType: "image/webp", bytes: new Uint8Array([1, 2]) }));
+  assert.deepEqual(shrunk, { name: "big.jpg", kind: "image", mediaType: "image/webp", data: "AQI=" });
+});
+
+test("attachments go to Claude with the message, named, and count against the chat's limit", async () => {
+  const { MAX_ATTACHED } = await import(mod);
+  const api = fakeClient([
+    { text: ["ok"], content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" },
+    { text: ["ok"], content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" },
+  ]);
+  const events: Json[] = [];
+  const agent = createAgent({ client: async () => api, tools: createTools(fakeContainer()), on: (e: Json) => events.push(e), context: () => "[note]" });
+  await agent.send("Build this", [
+    { name: "spec.pdf", kind: "pdf", data: "JVBERg==" },
+    { name: "shot.png", kind: "image", mediaType: "image/png", data: "iVBO" },
+    { name: "data.csv", kind: "text", data: "a,b" },
+  ]);
+  const content = api.calls[0].params.messages[0].content;
+  assert.deepEqual(content.slice(0, 4), [
+    { type: "text", text: "[note]" },
+    { type: "document", title: "spec.pdf", source: { type: "base64", media_type: "application/pdf", data: "JVBERg==" } },
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBO" } },
+    { type: "document", title: "data.csv", source: { type: "text", media_type: "text/plain", data: "a,b" } },
+  ]);
+  assert.match(content[4].text, /attached these files.*spec\.pdf, shot\.png, data\.csv.*aren't in the project's files/);
+  assert.deepEqual(content[5], { type: "text", text: "Build this" });
+  // files alone: no empty text block
+  await agent.send("", [{ name: "a.txt", kind: "text", data: "hi" }]);
+  const second = api.calls[1].params.messages.at(-1).content;
+  assert.equal(second.length, 3);
+  assert.match(second[2].text, /attached this file.*a\.txt/);
+  // past the chat's limit: not sent
+  await agent.send("more", [{ name: "huge.pdf", kind: "pdf", data: "x".repeat(MAX_ATTACHED) }]);
+  assert.equal(api.calls.length, 2);
+  assert.match(events.at(-1).text, /Not sent: .*Start a new chat/);
+  assert.equal(agent.busy, false);
+});
+
 test("deploy on a linked app: commit the branch, merge it into main, build main (loading its files if main moved)", async () => {
   const g = fakeGit({ onDefault: false });
   g.state.dirty = true;

@@ -8,7 +8,7 @@
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Container } from "../../../vendor/cresslet-container/cresslet-container.js";
-import { anthropicClient, apiKey, createAgent, createTools, creditsClient, errorText, type AgentEvent, type ToolResult } from "../../../builder.ts";
+import { anthropicClient, apiKey, createAgent, createTools, creditsClient, errorText, MAX_FILES, MAX_IMAGE_BYTES, readAttachment, type AgentEvent, type Attachment, type ShrinkImage, type ToolResult } from "../../../builder.ts";
 import { connectBridge, createBridgeDispatcher, type BridgeState } from "../../../mcp-bridge.ts";
 import { connectPresence, installIdentity, pauses, type Install, type Presence, type PresenceState } from "../../../live-link.ts";
 import type * as API from "../../../api-types.ts";
@@ -32,9 +32,29 @@ const runningText = (name: string, input: unknown) => ({
   commit_change: `Committing ${strField(input, "title") ?? "change"}`,
 } as Record<string, string>)[name] ?? name;
 
+/**
+ * An image too big for the API (or of a type it doesn't take, such as HEIC where the browser decodes it), scaled to
+ * 2048 pixels on its long side at most and re-encoded: WebP (keeps transparency) or else JPEG.
+ */
+const shrinkImage: ShrinkImage = async (file) => {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
+  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  for (const [type, quality] of [["image/webp", 0.85], ["image/jpeg", 0.85], ["image/jpeg", 0.6]] as const) {
+    const blob = await canvas.convertToBlob({ type, quality });
+    if (blob.type === type && blob.size <= MAX_IMAGE_BYTES) return { mediaType: type, bytes: new Uint8Array(await blob.arrayBuffer()) };
+  }
+  return null;
+};
+
+/** A file attached to the message being written. */
+type Attached = Attachment & { id: number };
+
 /** One entry in the chat log. */
 type Item =
-  | { id: number; kind: "user"; text: string; at: number }
+  | { id: number; kind: "user"; text: string; files?: string[]; at: number }
   | { id: number; kind: "assistant"; text: string }
   | { id: number; kind: "step"; state: "running" | "ok" | "error"; icon: string; text: string; failed?: boolean }
   | { id: number; kind: "notice"; text: string; error?: boolean }
@@ -121,6 +141,9 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
   const [keyValue, setKeyValue] = useState("");
   const [keyError, setKeyError] = useState("");
   const [input, setInput] = useState("");
+  const [files, setFiles] = useState<Attached[]>([]);
+  const [fileError, setFileError] = useState("");
+  const [dropping, setDropping] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [bridgeCode, setBridgeCode] = useState("");
   const [bridgeError, setBridgeError] = useState("");
@@ -137,6 +160,8 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
   const inputRef = useRef<HTMLTextAreaElement>(null), logRef = useRef<HTMLDivElement>(null);
   const keyRef = useRef<HTMLInputElement>(null), loginRef = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null), bridgeCodeRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null), filesRef = useRef(files), fileId = useRef(0);
+  filesRef.current = files;
   // This request's state: the agent, whether a deploy was approved, Stop pressed; the assistant text and tool step
   // being written; the latest reply text (read out when it ends) and its error.
   const r = useRef({
@@ -590,10 +615,31 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
     }
   }
 
+  /** Attaches files to the message being written (the file picker, a drop, a paste); says which couldn't be. */
+  async function attach(list: Iterable<File>) {
+    const picked = [...list];
+    if (!picked.length) return;
+    const room = MAX_FILES - filesRef.current.length;
+    const errors: string[] = picked.length > room ? [`At most ${MAX_FILES} files per message.`] : [];
+    const read: Attached[] = [];
+    for (const f of picked.slice(0, Math.max(0, room))) {
+      try {
+        read.push({ ...await readAttachment(f, shrinkImage), id: ++fileId.current });
+      } catch (x) {
+        errors.push(`${(x as Error).message}.`);
+      }
+    }
+    if (r.gone) return;
+    if (read.length) setFiles((xs) => [...xs, ...read].slice(0, MAX_FILES));
+    setFileError(errors.join(" "));
+    setStatus([read.length ? `Attached ${read.map((f) => f.name).join(", ")}` : "", ...errors].filter(Boolean).join(". "));
+  }
+  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    const text = input.trim();
-    if (!text || r.busy || r.bridge || r.v2Agent || dispatcher.busy) return;
+    const text = input.trim(), attached = files;
+    if ((!text && !attached.length) || r.busy || r.bridge || r.v2Agent || dispatcher.busy) return;
     if (!sourceRef.current) return;
     // Each request goes the way chosen when it's sent (the key can be forgotten or entered mid-chat).
     r.agent ??= createAgent({
@@ -610,8 +656,11 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
       },
     });
     r.stick = true;
-    add({ kind: "user", text, at: Date.now() });
+    const names = attached.map((f) => f.name);
+    add({ kind: "user", text, ...(names.length ? { files: names } : {}), at: Date.now() });
     setInput("");
+    setFiles([]);
+    setFileError("");
     r.replied = "";
     r.failed = "";
     r.approved = r.stopped = false;
@@ -623,13 +672,14 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
     setWorking("Thinking…");
     setStatus("Sent. Claude is working on it.");
     r.turnChanged = false;
-    r.prompt = text;
+    const prompt = text || `From ${names.join(", ")}`; // the change's title and prompt
+    r.prompt = prompt;
     r.cmdRev = commandRev();
     try {
       await r.git?.idle(); // a source control step under way (going back, say): on the workspace it leaves
       if (r.stopped || r.gone) return; // stopped (or left) while it waited
-      await r.agent.send(text);
-      await commitTurn(text);
+      await r.agent.send(text, attached);
+      await commitTurn(prompt);
       if (!r.gone) onTurnEnd(r.turnChanged || commandRev() !== r.cmdRev);
     } finally {
       r.presence?.setOccupied(r.bridge ? "a desktop agent" : null);
@@ -795,7 +845,12 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
     return (
       <li key={key} className="turn" data-state={state} data-live={isLiveTurn ? "" : undefined}>
         <span className="turn-node" aria-hidden="true">{running ? <span className="spinner" /> : <Icon name={failed ? "x" : "check"} />}</span>
-        <p className="msg user">{t.user.text}</p>
+        {t.user.text ? <p className="msg user">{t.user.text}</p> : null}
+        {t.user.files ? (
+          <ul className="attachments msg-files" aria-label="Attached files">
+            {t.user.files.map((n, i) => <li key={i} className="file-chip"><Icon name="paperclip" /><span className="file-name" title={n}>{n}</span></li>)}
+          </ul>
+        ) : null}
         {t.items.length ? <ol className="turn-items" data-state={state}>{t.items.map(entry)}</ol> : null}
       </li>
     );
@@ -1043,10 +1098,47 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
         ) : (
         <form id="builder-form" className="builder-form" ref={formRef} hidden={remotePending} onSubmit={(e) => void send(e)}>
           <label className="sr-only" htmlFor="builder-input">Message to Claude</label>
-          <div className="composer">
-            <textarea id="builder-input" ref={inputRef} rows={2} placeholder="Describe a change…"
-              aria-describedby="builder-hint"
+          <div className="composer" data-drop={dropping ? "" : undefined}
+            onDragOver={(e) => {
+              if (!hasFiles(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              setDropping(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+            }}
+            onDrop={(e) => {
+              if (!hasFiles(e)) return;
+              e.preventDefault();
+              setDropping(false);
+              void attach(e.dataTransfer.files);
+              chatFocus();
+            }}>
+            {files.length ? (
+              <ul className="attachments" id="builder-files" aria-label="Attached files">
+                {files.map((f) => (
+                  <li key={f.id} className="file-chip">
+                    <Icon name="paperclip" />
+                    <span className="file-name" title={f.name}>{f.name}</span>
+                    <button type="button" className="icon-btn chip-x" aria-label={`Remove ${f.name}`} title="Remove" onClick={() => {
+                      setFiles((xs) => xs.filter((x) => x.id !== f.id));
+                      setStatus(`Removed ${f.name}`);
+                      chatFocus();
+                    }}><Icon name="x" /></button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <textarea id="builder-input" ref={inputRef} rows={2} placeholder={files.length ? "Say what to do with them…" : "Describe a change…"}
+              aria-describedby="builder-hint builder-file-error"
               value={input} onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                // A pasted screenshot or copied file (text pasted with it, as from a document, is pasted as text).
+                if (!e.clipboardData.files.length || e.clipboardData.getData("text/plain")) return;
+                e.preventDefault();
+                void attach(e.clipboardData.files);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -1054,6 +1146,13 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
                 }
               }} />
             <div className="builder-actions">
+              <input type="file" id="builder-file" ref={fileRef} multiple hidden tabIndex={-1} onChange={(e) => {
+                void attach(e.target.files ?? []);
+                e.target.value = ""; // the same file can be picked again
+              }} />
+              <button className="icon-btn" id="builder-attach" type="button" aria-label="Attach files" title="Attach files: images, PDFs or text, for Claude to read" onClick={() => fileRef.current?.click()}>
+                <Icon name="paperclip" />
+              </button>
               <span className="credits" id="builder-credits" hidden={!credited || !credits} title={credits?.title} data-low={credits?.low ? "" : undefined}>{credits?.text}</span>
               <p className="muted small" id="builder-hint"><kbd>Enter</kbd> sends<span className="hint-more">, <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line</span></p>
               <button className="btn sm" id="builder-forget" type="button" hidden={source !== "key"} disabled={busy} onClick={() => {
@@ -1077,6 +1176,7 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
               <button className="btn primary sm" id="builder-send" type="submit" disabled={busy || bridgeBusy || agentConnected} hidden={busy}><Icon name="arrow-up" />Send</button>
             </div>
           </div>
+          <p className="error small" id="builder-file-error" role="alert" hidden={!fileError}>{fileError}</p>
         </form>
         )}
       </div>
