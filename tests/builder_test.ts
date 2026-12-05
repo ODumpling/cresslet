@@ -1015,7 +1015,7 @@ test("unzip: stored and deflated files; directories and symlinks left out; damag
 
 test("zip uploads: unpacked into .cresslet-attachments/<name> for Claude's file tools, local only, named in the message", async () => {
   const { unpackArchive, isArchive, UPLOADS } = await import(mod);
-  const { localOnly } = await import("../studio/cresslet-plugin.ts");
+  const { localOnly } = await import("../studio/cresslet-plugin.ts" as string);
   const { NOT_SOURCE } = await import("../server/deploys.ts");
   const c = fakeContainer({ "index.html": "<p>hi</p>", ".cresslet-attachments/brand-kit/old.txt": "stale" });
   const zip = new File([makeZip([
