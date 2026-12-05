@@ -164,6 +164,11 @@ export interface MeGit {
   login: string | null;
   status: "active" | "expired" | null;
   installUrl: string | null;
+  /**
+   * The GitHub App on the user's own GitHub account: `all` repositories, `selected` ones, `none` (connected but not
+   * installed), or `unknown` (not a GitHub App, not connected, or GitHub didn't say). Creating repositories needs `all`.
+   */
+  installation: "all" | "selected" | "none" | "unknown";
 }
 /** GET /v1/git/github/repos */
 export interface GitRepo {
