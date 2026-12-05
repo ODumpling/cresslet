@@ -12,7 +12,7 @@ test("check-ts: flags JavaScript outside the allowlist and opt-out comments, not
     "studio/crlf.ts": `x;\r\n/* @ts-${"expect-error"} */\r\n/*\r\n  @ts-${"expect-error"} */ x;\r\n`,
     "templates/react/src/z.ts": `// ${opt}\n`,
   };
-  const files = ["studio/new.js", "studio/vendor/hand-written.js", "tests/e2e/x.mjs", "studio/vendor/editor.js", "tests/fixtures/sdk-contract.js",
+  const files = ["studio/new.js", "studio/vendor/hand-written.js", "tests/e2e/x.mjs", "studio/vendor/terminal.js", "tests/fixtures/sdk-contract.js",
     "templates/vanilla/main.js", "scripts/vendor/node_modules/esbuild/lib/main.js", ...Object.keys(text)];
   assert.deepEqual(check(files, (f) => text[f] ?? ""), [
     "studio/new.js: JavaScript; write it in TypeScript (or allow it in scripts/check-ts.ts, with why)",

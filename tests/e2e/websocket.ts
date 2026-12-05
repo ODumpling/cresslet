@@ -78,7 +78,7 @@ const frame = async () => (await (await page.locator("#preview").elementHandle()
 const editServer = async (text: string, append = false) => {
   await page.getByRole("button", { name: "Code", exact: true }).click(); // the preview keeps running, hidden
   await page.locator('#tree button[data-path="server/index.ts"]').click();
-  await page.locator("#editor .cm-content").click();
+  await page.locator("#editor .view-lines").click();
   await page.keyboard.press(append ? "ControlOrMeta+End" : "ControlOrMeta+A");
   await page.keyboard.insertText(text);
 };

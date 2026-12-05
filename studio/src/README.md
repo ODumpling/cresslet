@@ -35,6 +35,6 @@ from `views/`. Code that isn't UI stays in the plain modules beside `src/` (`sto
 
 ## Imperative parts
 
-The workspace's editor (CodeMirror), terminal (xterm) and container (cresslet-container) stay imperative: each is
+The workspace's editor (Monaco, `views/workspace/monaco.ts`), terminal (xterm) and container (cresslet-container) stay imperative: each is
 created by the component that owns it on mount and disposed of on unmount, so leaving a project (or opening another)
 leaves no workers or processes behind.

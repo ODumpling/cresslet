@@ -114,7 +114,7 @@ try {
   want.forEach((w, i) => (typeof w === "string" ? steps[i]?.startsWith(w) : w.test(steps[i] ?? "")) || fail(`step ${i}: ${steps[i]}`));
   if ((await page.locator("#builder-log .step[data-state=error]").count()) !== 3) fail("expected three failed steps (the secrets file, the declined deploy and its command)");
   if (!(await page.locator("#builder-stop").isHidden())) fail("Stop still shown");
-  if ((await page.locator("#open-file").textContent()) === "src/App.tsx" && !(await page.locator(".cm-content").innerText()).includes("<h1>Tasks</h1>")) fail("editor shows the old file");
+  if ((await page.locator("#open-file").textContent()) === "src/App.tsx" && !(await page.locator("#editor .view-lines").innerText()).replace(/\u00a0/g, " ").includes("<h1>Tasks</h1>")) fail("editor shows the old file");
 
   // The requests: the user's key, straight from the browser, the model and tools; each tool result sent back.
   if (requests.length !== 5) fail(`${requests.length} requests`);

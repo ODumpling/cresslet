@@ -67,7 +67,7 @@ export function Toast() {
       frame = 0;
       avoid();
     }));
-    // Capture phase: xterm and CodeMirror stop Escape; the event still reaches them.
+    // Capture phase: xterm and Monaco stop Escape; the event still reaches them.
     const esc = (e: KeyboardEvent) => e.key === "Escape" && t.dataset.open === "true" && dismiss();
     addEventListener("focusin", avoid);
     addEventListener("scroll", later, { capture: true, passive: true }); // scrolling can move focus under it

@@ -171,18 +171,18 @@ try {
   const codeBtn = page.getByRole("button", { name: "Code", exact: true });
   await codeBtn.click();
   assert(await codeBtn.getAttribute("aria-pressed") === "true" && await page.locator("#preview-pane").isHidden(), "Code didn't replace the preview");
-  // The editor's focus ring must be painted (CodeMirror's layers can cover it): the editor's bottom-left
+  // The editor's focus ring must be painted (Monaco's layers can cover it): the editor's bottom-left
   // edge (gutter, away from the active line) looks different focused and unfocused.
   const box = (await page.locator("#editor").boundingBox())!; // visible
   const edge = { x: box.x, y: box.y + box.height - 24, width: 3, height: 20 };
   const unfocused = await page.screenshot({ clip: edge });
-  await page.locator(".cm-content").click();
+  await page.locator("#editor .view-lines").click();
   await page.waitForTimeout(100);
   assert(!(await page.screenshot({ clip: edge })).equals(unfocused), "editor focus ring not visible");
   assert(await page.locator("#editor-help").isVisible(), "editor exit hint not shown while the editor has focus");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Tab");
-  assert(!(await page.evaluate(() => !!document.activeElement!.closest(".cm-editor"))), "Esc, Tab didn't leave the editor");
+  assert(!(await page.evaluate(() => !!document.activeElement!.closest(".monaco-editor"))), "Esc, Tab didn't leave the editor");
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await page.locator("#preview-path").fill("");
   await page.locator("#preview-path").pressSequentially("/abc");
