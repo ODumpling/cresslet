@@ -10,6 +10,7 @@ import { flushSync } from "react-dom";
 import type { Container } from "../../../vendor/cresslet-container/cresslet-container.js";
 import { projects, type Deploy, type StoredProject } from "../../../store.ts";
 import { lockProject, ownsProject, projectWrites } from "../../../project-lock.ts";
+import { checkpoints, createHistory, restoredOf, type Checkpoint, type History } from "../../../checkpoints.ts";
 import type { CressletConfig } from "../../../cresslet-plugin.ts";
 import type * as API from "../../../api-types.ts";
 import { api, errorMessage, meta, mustLogIn } from "../../lib/api.ts";
@@ -25,6 +26,7 @@ import { type Command, CommandPalette, type PaletteHandle } from "./CommandPalet
 import { DatabaseView, type RunSql } from "./DatabaseView.tsx";
 import { DeployDialog, type DeployDialogHandle } from "./DeployDialog.tsx";
 import { GitDialog, type GitDialogHandle } from "./GitDialog.tsx";
+import { HistoryPanel } from "./HistoryPanel.tsx";
 import { StackPanel } from "./StackPanel.tsx";
 import { Engine, type TreeItem } from "./engine.ts";
 
@@ -227,6 +229,12 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
   const builderBtn = useRef<HTMLButtonElement>(null), logEl = useRef<HTMLPreElement>(null), nameEl = useRef<HTMLInputElement>(null);
   const builder = useRef<BuilderHandle>(null), dialog = useRef<DeployDialogHandle>(null);
   const engine = useRef<Engine | null>(null);
+  // Local history (studio/checkpoints.ts): projects not linked to GitHub get a checkpoint after each turn.
+  const checkpointsOf = useRef<History | null>(null);
+  const [checkpointList, setCheckpointList] = useState<Checkpoint[]>([]);
+  const [historyChanged, setHistoryChanged] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const editedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const previewBase = useRef<string | null>(null);
   const navigate = useNavigate();
   const { user } = useSession();
@@ -276,6 +284,9 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
     const e = new Engine(project, {
       status: (text, state = "busy") => setStatus({ text, state }),
       previewReady(url) {
+        // Ready the first time: where it starts, once npm install has written its lockfile (or edits made since the
+        // last checkpoint, before the tab closed).
+        if (!previewBase.current) void checkpoint("Your edits");
         previewBase.current = url;
         const hadFocus = !!previewEmpty.current?.contains(document.activeElement);
         flushSync(() => setPreview((p) => ({ ...p, ready: true, spinner: true })));
@@ -298,17 +309,25 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
       },
       git: setGitState,
       dbChanged: () => setDbChanges((n) => n + 1),
+      edited: () => {
+        // Whether it differs from the latest checkpoint, once the writes settle.
+        clearTimeout(editedTimer.current);
+        editedTimer.current = setTimeout(() => void h.changed().then(setHistoryChanged, () => {}), 800);
+      },
       builderRunning: () => builder.current?.running() ?? false,
       builderActor: () => builder.current?.actor() ?? "Claude",
       builderTurn: () => builder.current?.turn() ?? null,
       approveDeploy: (text, signal) => builder.current?.approve(text, signal) ?? Promise.resolve(false),
     }, editorEl.current!); // mounted
     engine.current = e;
+    const h = checkpointsOf.current = createHistory({ store: checkpoints, project: project.id, sources: () => e.sources(), hydrate: (files) => e.hydrate(files) });
     e.setDark(document.documentElement.dataset.wsTheme === "dark");
     void e.boot();
     return () => {
       e.dispose();
       engine.current = null;
+      checkpointsOf.current = null;
+      clearTimeout(editedTimer.current);
       projectsChanged(); // its edits and when it was saved
     };
   }, [project, loadPreview]);
@@ -546,6 +565,40 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
     }
   }
 
+  /** A checkpoint of the workspace now (not linked to GitHub: a linked one has its stack), unless nothing changed. */
+  async function checkpoint(title: string) {
+    const h = checkpointsOf.current;
+    if (!h || engine.current?.git.connected) return;
+    try {
+      await h.record((await h.list()).length ? title : "Starting point");
+      setHistoryChanged(false);
+    } catch (err) {
+      toast(`Couldn't save a checkpoint: ${errorMessage(err)}`, 8000);
+    }
+    setCheckpointList(await h.list().catch(() => []));
+  }
+  /** Back to a checkpoint (null: Discard, back to the latest). What the workspace held is kept as one first. */
+  async function restoreCheckpoint(c: Checkpoint | null) {
+    const h = checkpointsOf.current, target = c ?? checkpointList.at(-1);
+    if (!h || !target || historyBusy) return;
+    const name = restoredOf(target.title);
+    if (builder.current?.busy()) return void toast("Wait for the AI builder to finish (or stop it) first.", 6000);
+    if (!confirm(c
+      ? `Restore “${name}”? The project's files go back to how they were then (local secrets stay). What's here now is kept in History.`
+      : `Discard the changes since “${name}”? They're kept in History, so you can restore them.`)) return;
+    setHistoryBusy(true);
+    try {
+      const done = await h.restore(target.id, c ? "Before restoring" : "Discarded changes");
+      setHistoryChanged(false);
+      toast(done ? (c ? `Restored “${name}”` : `Discarded changes: back to “${name}”`) : c ? `Already at “${name}”` : "Nothing to discard", 6000);
+    } catch (err) {
+      toast((err as { filesWritten?: boolean }).filesWritten ? `Restored “${name}”, but ${errorMessage(err)}` : `Not restored: ${errorMessage(err)}`, 10000);
+    } finally {
+      setHistoryBusy(false);
+      setCheckpointList(await h.list().catch(() => []));
+    }
+  }
+
   // Not live yet: the stack's changes when linked, else the requests that changed something since the last deploy.
   const stackShown = !!(stack && gitState && gitOn && user);
   const pending = stackShown ? stack!.changes.length : turnsSince;
@@ -678,7 +731,15 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
           <Builder ref={builder} c={container} owner={ownsProject(project.id)} projectId={project.id} deployName={deploy?.name ?? null} open={chat} setOpen={setBuilderOpen} git={engine.current?.git ?? null} commandRev={() => engine.current?.commandRev ?? 0}
             onStackStale={() => setGitTick((n) => n + 1)} appName={name} onAgentChange={setConnectedAgent}
             ship={{ url: deploy?.url, at: deploy?.at, deploying, pending, line: deploying ? lastLine : deployFailed ?? undefined, failed: !!deployFailed }}
-            onTurnEnd={(changed) => changed && setTurnsSince((n) => n + 1)}
+            onTurnStart={() => checkpoint("Your edits")}
+            onTurnEnd={(changed, title) => {
+              if (changed) setTurnsSince((n) => n + 1);
+              // A moment later: the file watcher reports a command's changes then. (Unchanged: no checkpoint.)
+              setTimeout(() => void checkpoint(title.split("\n")[0].trim() || "Change"), 500);
+            }}
+            history={!gitState && checkpointList.length ? (
+              <HistoryPanel list={checkpointList} changed={historyChanged} busy={historyBusy || deploying} onRestore={(c) => void restoreCheckpoint(c)} onDiscard={() => void restoreCheckpoint(null)} />
+            ) : null}
             stack={stack && gitState && stackShown ? (
               <StackPanel stack={stack} state={gitState} busy={stackBusy || deploying} pulls={stackPulls}
               onSubmit={() => {

@@ -100,7 +100,7 @@ export interface Ship {
 const BUILT_IN = "Claude (built-in builder)";
 const relayUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/workspace/relay`;
 
-export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = () => 0, stack = null, onStackStale = () => {}, appName, ship, onTurnEnd = () => {}, onAgentChange = () => {}, owner = true, projectId, deployName = null, ref }: {
+export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = () => 0, stack = null, history = null, onStackStale = () => {}, appName, ship, onTurnStart = async () => {}, onTurnEnd = () => {}, onAgentChange = () => {}, owner = true, projectId, deployName = null, ref }: {
   c: Container;
   /** Whether this tab owns the project (project-lock.ts; default true): only the owner may run or save it. */
   owner?: boolean;
@@ -111,14 +111,18 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
   /** The project's name (the empty chat asks what it should do). */
   appName: string;
   ship: Ship;
-  /** A request finished: whether it changed the workspace (a change not live yet). */
-  onTurnEnd?: (changed: boolean) => void;
+  /** A request is about to be worked on (not linked: the edits before it are kept as a checkpoint first). */
+  onTurnStart?: () => Promise<void>;
+  /** A request (or a connected agent's `commit_change`) finished: whether it changed the workspace (a change not live yet), and its title. */
+  onTurnEnd?: (changed: boolean, title: string) => void;
   /** A desktop agent paired or disconnected (`null` when none). */
   onAgentChange?: (agent: string | null) => void;
   /** Source control: the project's repository, when linked (a finished turn is committed as a change of its stack). */
   git: GitWorkspace | null;
   /** The stack panel (StackPanel.tsx), on the rail under the ship line. */
   stack?: React.ReactNode;
+  /** Local history (HistoryPanel.tsx; not linked to GitHub), above the composer. */
+  history?: React.ReactNode;
   /** A commit was refused because the stack changed on GitHub: it's read again (its buttons say what to do). */
   onStackStale?: () => void;
   /** Workspace changes that weren't hand edits (a command's), counted (engine.ts). */
@@ -186,12 +190,14 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
     install: null as Install | null,
     v2Agent: null as string | null, // the remembered agent bound through the presence
     onAgentChange,
+    onTurnStart,
     onTurnEnd,
     onStackStale,
     commandRev,
   }).current;
   r.git = git;
   r.onAgentChange = onAgentChange;
+  r.onTurnStart = onTurnStart;
   r.onTurnEnd = onTurnEnd;
   r.onStackStale = onStackStale;
   r.commandRev = commandRev;
@@ -305,7 +311,7 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
           return { text: "No changes to commit.", summary: `No changes to commit (${title})` };
         }
         if (r.gone) return { text: `Committed ${out.sha.slice(0, 7)}.`, summary: `Committed: ${title}` };
-        r.onTurnEnd(true);
+        r.onTurnEnd(true, title);
         const s = { ...g.state, ...(out.restacked ? { activeBranch: onto } : {}) };
         const msg = out.joined
           ? `The stack has ${out.change?.position} changes, its most: this change joined the top one, on ${s.activeBranch}.`
@@ -331,9 +337,9 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
     const changed = r.remoteChanged || r.commandRev() !== r.remoteCmdRev;
     r.remoteChanged = false;
     r.remoteCmdRev = r.commandRev();
-    if (changed) r.onTurnEnd(true);
+    if (changed) r.onTurnEnd(true, title);
     const msg = changed
-      ? `Recorded local change "${title}" (project is not linked to GitHub).`
+      ? `Saved checkpoint "${title}" (project is not linked to GitHub: restore it from History).`
       : `No file changes since last commit_change ("${title}").`;
     add({ kind: "notice", text: msg });
     return { text: msg, summary: `Committed: ${title}` };
@@ -677,10 +683,11 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
     r.cmdRev = commandRev();
     try {
       await r.git?.idle(); // a source control step under way (going back, say): on the workspace it leaves
+      if (!r.git?.connected) await r.onTurnStart().catch(() => {}); // a checkpoint of the edits before it
       if (r.stopped || r.gone) return; // stopped (or left) while it waited
       await r.agent.send(text, attached);
       await commitTurn(prompt);
-      if (!r.gone) onTurnEnd(r.turnChanged || commandRev() !== r.cmdRev);
+      if (!r.gone) onTurnEnd(r.turnChanged || commandRev() !== r.cmdRev, prompt);
     } finally {
       r.presence?.setOccupied(r.bridge ? "a desktop agent" : null);
       for (const decline of r.approvals) decline(); // its command is gone (stopped, timed out, or left running)
@@ -1057,6 +1064,7 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
           </div>
         </form>
       </div>
+      {setupShown ? history : null}
       <div id="builder-chat" className="builder-chat" hidden={setupShown}>
         <div className="thread" ref={logRef} tabIndex={0} role="region" aria-label="Changes and chat">
           {empty ? (
@@ -1087,6 +1095,7 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
             ]}
           </ol>
         </div>
+        {setupShown ? null : history}
         <div className="working" id="builder-working" hidden={!working}><span className="spinner" aria-hidden="true" /><span id="builder-working-text">{working || "Working…"}</span></div>
         {agentName ? (
           <p className="bridge-foot muted small">Controlled by {agentName}. Disconnect to chat with built-in Claude.</p>

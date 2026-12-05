@@ -132,6 +132,12 @@ Both ways:
 - Every project runs as it opens (`npm install && cresslet dev` in its terminal), one opened from a deployed app (**Open in studio**) too, ready to work on. Its code isn't vouched for (a collaborator, whoever holds the deploy key or can push to the repository may have written it): what keeps it from the studio's token and storage is the preview origin (above), and it can't deploy on its own: a `cresslet deploy` in the terminal, typed or run by the project's scripts, goes ahead only when the user types `deploy` in the dialog it opens (an Enter alone refuses it; the Deploy button doesn't ask), and once refused the rest are too until the project is opened again, and its files (an `AGENTS.md`, say) can carry instructions for the model, which is why deploys the builder starts need the user's yes too.
 - The conversation lives in the page (a reload or **New chat** starts over). The SDK bundle (`studio/vendor/anthropic.js`, from `scripts/vendor`) loads on the first message.
 
+### Local history
+
+A project not linked to GitHub keeps its own history in the browser ([`studio/checkpoints.ts`](../studio/checkpoints.ts)), so a change can be undone without source control. A **checkpoint** is the project's source as it would be committed (no local secret files; a dotenv file's public entries only), taken when the project opens, before each AI builder request (the user's own edits since the last one), after each request that changed files, and on each `commit_change` from a connected agent. One the same as the latest isn't kept again.
+
+**History** (above the message field) lists them, newest first: **Restore** makes the workspace hold one, **Discard changes** goes back to the latest. Neither loses anything: what the workspace held is kept as a checkpoint first ("Before restoring", "Discarded changes"), and the restored state is one too, so a restore is undone like any other change. A restore writes the files the way a pull does (engine.ts `hydrate`: files gone from it removed, local secrets left alone, `npm install` again when `package.json` or its lockfile changed). Not while the AI builder works. Checkpoints live in IndexedDB (`cresslet-checkpoints`, apart from the projects): the newest 30 per project, within 64 MB; deleting the project deletes them. A linked project has its [stack](#stacked-changes) instead.
+
 ### Live Link (`cresslet connect`)
 
 A desktop coding agent (Claude Code, Codex, T3 Code) can drive an open Studio project over stdio MCP without copying files out of the browser (setup: [live-link.md](live-link.md)):

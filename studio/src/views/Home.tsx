@@ -4,6 +4,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { projects, type StoredProject } from "../../store.ts";
+import { checkpoints } from "../../checkpoints.ts";
 import type * as API from "../../api-types.ts";
 import { api, errorMessage } from "../lib/api.ts";
 import { refocus, refocusId, viewShown } from "../lib/focus.ts";
@@ -78,6 +79,7 @@ function Projects() {
   async function remove(p: StoredProject) {
     if (!confirm(`Delete local project ${p.name}? Deployed apps are not affected.`)) return;
     await projects.delete(p.id);
+    await checkpoints.clear(p.id).catch(() => {}); // its local history (studio/checkpoints.ts)
     toast(`Deleted ${p.name}`);
     const next = await projects.list().catch(() => []);
     flushSync(() => setList(next));

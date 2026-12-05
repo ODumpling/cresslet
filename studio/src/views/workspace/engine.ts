@@ -43,6 +43,8 @@ export interface Callbacks {
   git(state: ProjectGitState | undefined): void;
   /** The preview's database changed (the app or the Database view wrote to it). */
   dbChanged(): void;
+  /** The workspace's files changed (the user, a command, or the AI builder's tools; not a restore or pull). */
+  edited?(): void;
 }
 
 // ANSI colors too: xterm's defaults are made for black and fail AA on these surfaces (≥ 4.5:1 here).
@@ -451,6 +453,7 @@ export class Engine {
   changed() {
     this.rev++;
     this.git.markDirty();
+    if (!this.disposed) this.cb.edited?.();
   }
 
   async newFile(path: string) {
