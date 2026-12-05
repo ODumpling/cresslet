@@ -917,6 +917,13 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
       throw new HttpError(400, "deploy to an environment with POST /v1/apps/:name/envs/:env/deploys", "bad_request");
     }
     let target = input.app ? await store.appByName(input.app) : undefined;
+    // No app has that name, but the request's deploy key is for one: renamed since this project was linked to it.
+    let renamedFrom: string | undefined;
+    if (!target && input.app && input.create !== true) {
+      const key = deployKey(c);
+      const keyed = key ? await store.appByDeployKey(key) : undefined;
+      if (keyed?.kind === "app") [target, renamedFrom] = [keyed, input.app];
+    }
     // `create`: a new app only (the studio's address picker), never a deploy over one that took the name meanwhile.
     if (target && input.create === true) throw new HttpError(409, `app name unavailable: ${target.name}`, "conflict");
     if (target && !cluster.local(target.id)) return forwardDeploy(c, target.id); // created on another node meanwhile
@@ -970,6 +977,10 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
       deploy.warning = deploy.warning ? `${deploy.warning}; ${why}` : why;
     }
     if (tag) deploy.tag = tag;
+    if (renamedFrom) {
+      const why = `${renamedFrom} is now ${target.name}: deployed there`;
+      deploy.warning = deploy.warning ? `${deploy.warning}; ${why}` : why;
+    }
     runtime.logs.push(target.id, "system", `deployed ${deploy.id} (${deploy.files} files${deploy.server ? ", server" : ""})${tag ? ` as ${tag}` : ""}`);
     return c.json({
       app: view((await store.appById(target.id))!),
@@ -1099,6 +1110,38 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
     if (only && only !== a.id) throw new HttpError(409, `${a.name} is a different app now: reload to see it`, "conflict");
     await purgeApp(cfg, store, runtime, a);
     return c.json({ deleted: a.name });
+  });
+
+  // A new name, so a new address (docs/api.md#names): `<to>.<domain>` (and `<to>--staging`) serve it at once, and the
+  // old name is free for anyone, its URL a 404. Apps and artifacts. `id` (body or `?id=`): only that app.
+  const renames = new RateLimit(10, HOUR);
+  app.put("/apps/:name/name", async (c) => {
+    const from = c.req.param("name");
+    const a = await getApp(from);
+    if (a.kind === "page") await getPage(from); // an expired one is gone
+    await authorize(c, a, "admin");
+    const input = await body<{ name?: unknown; id?: unknown } | null>(c) ?? {};
+    await authorize(c, a, "admin"); // again: access may have changed while the body arrived
+    const only = input.id ?? c.req.query("id");
+    if (only !== undefined && only !== a.id) throw new HttpError(409, `${a.name} is a different app now: reload to see it`, "conflict");
+    const to = input.name;
+    if (typeof to !== "string" || !to) throw new HttpError(400, "name required", "bad_request");
+    const done = () => c.json({ name: to, previousName: a.name, url: appUrl(cfg, to) });
+    if (to === a.name) return done();
+    if (!validName(to, cfg)) throw new HttpError(400, `name must be ${NAME_RULES}${reservedName(to, cfg) ? ` (${to} is reserved)` : ""}`, "invalid_name");
+    const taken = () => new HttpError(409, `name unavailable: ${to}`, "conflict");
+    if (await store.appByName(to, true)) throw taken();
+    if (!await renames.take(a.id)) throw new HttpError(429, `too many renames of ${a.name}: try again in an hour`, "rate_limited");
+    const r = await store.renameApp(a.id, a.name, to);
+    if (r === "taken") throw taken();
+    if (r === "moved") throw new HttpError(409, `${a.name} was renamed or deleted meanwhile: reload to see it`, "conflict");
+    // Its sandboxes were started with the old name and URL (CRESSLET_APP_URL): the next request boots them with these.
+    if (a.kind === "app") {
+      await stopAll(a);
+      runtime.logs.push(a.id, "system", `renamed from ${a.name} to ${to}: now ${appUrl(cfg, to)}`);
+    }
+    console.log(`cresslet: ${a.name} renamed to ${to}${c.get("account") ? ` by ${c.get("account")!.email}` : ""}`);
+    return done();
   });
 
   // `env`: that environment's own history (production's: what it was deployed or promoted to).

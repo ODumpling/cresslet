@@ -1,7 +1,7 @@
-// An app's Settings tab: custom domains, outbound network (egress), its repository (source control) and deleting the
-// app. Owners and admins change the first three; only the owner deletes it.
+// An app's Settings tab: its address (renaming), custom domains, outbound network (egress), its repository (source
+// control) and deleting the app. Owners and admins change the first four; only the owner deletes it.
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type * as API from "../../../api-types.ts";
 import { api, errorMessage, json, meta } from "../../lib/api.ts";
@@ -11,6 +11,7 @@ import { useAlive, useLoad } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.tsx";
 import { DataTable, FormError } from "../../ui/bits.tsx";
 import { ExtLink, Icon } from "../../ui/icons.tsx";
+import { RenameDialog, type RenameDialogHandle } from "../../ui/RenameDialog.tsx";
 import { gitCode } from "../../../git.ts";
 import { connectGithub } from "../workspace/GitDialog.tsx";
 import { appPath, TabError, useApp, useTabReload } from "./AppLayout.tsx";
@@ -22,12 +23,34 @@ export function AppSettings() {
     <>
       {!a.claimed ? <p className="muted small">Domains and outbound network need an app with an owner (this is an anonymous app from before every app needed an account).</p>
         : !canManage(a.access) ? <p className="muted small">Only the owner and admins can change these settings.</p> : null}
+      {canManage(a.access) ? <Address /> : null}
       {a.claimed ? <Domains /> : null}
       {a.config?.server ? <Egress /> : null}
       {a.claimed && canManage(a.access) ? <Repository key={`repo:${a.id}`} /> : null}
       {/* by id: a different app under this name (after a Refresh) needs its own confirmation */}
       {a.access === "owner" ? <Delete key={a.id} /> : null}
     </>
+  );
+}
+
+/** The app's address (`<name>.<domain>`), and a new one: the old one stops working at once. */
+function Address() {
+  const { name, d } = useApp();
+  const navigate = useNavigate();
+  const dialog = useRef<RenameDialogHandle>(null);
+  return (
+    <section className="panel form" aria-labelledby="address-title">
+      <h2 id="address-title">Address</h2>
+      <p className="row start"><ExtLink href={d.app.url} className="ext mono">{d.app.url}</ExtLink></p>
+      <p className="muted small">A new address takes effect at once. The current one stops working, with no redirect, and its name is free for anyone to take.</p>
+      <div className="row start">
+        <button className="btn" type="button" id="address-change" onClick={() => dialog.current?.open({ name, id: d.app.id })}><Icon name="globe" />Change address</button>
+      </div>
+      <RenameDialog ref={dialog} kind="app" onRenamed={(r) => {
+        toast(<span>{`${r.previousName} is now `}<ExtLink href={r.url}>{r.url}</ExtLink></span>, 10000);
+        void navigate({ to: "/apps/$name/settings", params: { name: r.name }, replace: true });
+      }} />
+    </section>
   );
 }
 
@@ -126,7 +149,7 @@ function Domains() {
   }
 
   return (
-    <section className="panel" aria-labelledby="domains-title">
+    <section className="panel mt" aria-labelledby="domains-title">
       <h2 id="domains-title" tabIndex={-1}>Custom domains</h2>
       <p className="muted small">{off ? "Custom domains are turned off on this server." : `Serve ${name} at your own domain too: add it, point a CNAME at the app and prove you own it with a TXT record, then Verify. At most 10.`}</p>
       {domains ? (

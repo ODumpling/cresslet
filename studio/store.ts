@@ -131,6 +131,17 @@ export const projects = {
     const r: IDBRequest<StoredProject | undefined> = s.get(id);
     r.onsuccess = () => r.result && s.put({ ...r.result, name, updatedAt: Date.now() });
   }),
+  /** Projects deployed to app `from` deploy to `to` now (it was renamed): one transaction, deploy keys untouched. */
+  relink: (from: string, to: string, url: string) => tx("readwrite", (s) => {
+    const r = s.openCursor();
+    r.onsuccess = () => {
+      const cur = r.result;
+      if (!cur) return;
+      const p = cur.value as StoredProject;
+      if (p.deploy?.name === from) cur.update({ ...p, deploy: { ...p.deploy, name: to, url } });
+      cur.continue();
+    };
+  }),
   delete: (id: string) => (deployKeys.set(id, null), tx("readwrite", (s) => s.delete(id))),
 };
 

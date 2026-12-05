@@ -1088,6 +1088,24 @@ export class Store implements RateHits {
     const row = await this.db.get<{ h: string }>("SELECT deploy_key_hash AS h FROM apps WHERE id = ?", appId);
     return !!row && row.h === await sha256(key);
   }
+  /** The live app this deploy key is for (a renamed app, found by the key its old name was linked with). */
+  async appByDeployKey(key: string): Promise<App | undefined> {
+    return this.db.get<App>("SELECT * FROM apps WHERE deploy_key_hash = ? AND deleted_at IS NULL", await sha256(key));
+  }
+  /**
+   * A new name (address) for the app, if it still has `from`: "taken" when another app (live or deleted, not yet
+   * purged) has `to`, "moved" when it was renamed meanwhile.
+   */
+  async renameApp(appId: string, from: string, to: string): Promise<"ok" | "taken" | "moved"> {
+    try {
+      const r = await this.db.run("UPDATE apps SET name = ?, updated_at = ? WHERE id = ? AND name = ? AND deleted_at IS NULL",
+        to, Date.now(), appId, from);
+      return r.changes ? "ok" : "moved";
+    } catch (e) {
+      if (isUniqueViolation(e)) return "taken";
+      throw e;
+    }
+  }
   /** Paused crons the new config doesn't have are forgotten (one brought back later isn't paused). */
   async setCurrentDeploy(appId: string, deployId: string, config: unknown) {
     const crons = (config as { crons?: string[] } | null)?.crons ?? [];

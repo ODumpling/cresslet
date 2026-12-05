@@ -11,6 +11,7 @@ import { useAlive, useLoad, useView } from "../lib/hooks.ts";
 import { logIn, session, useLoginButton, useSession } from "../lib/session.ts";
 import { toast } from "../lib/toast.tsx";
 import { SlugField, useSlug } from "../ui/SlugField.tsx";
+import { RenameDialog, type RenameDialogHandle } from "../ui/RenameDialog.tsx";
 import { ExtLink, Icon, SrOnly } from "../ui/icons.tsx";
 
 async function copyLink(url: string) {
@@ -56,6 +57,7 @@ export function Artifacts() {
   const { user } = useSession();
   const login = useLoginButton();
   const dialog = useRef<DialogHandle>(null);
+  const rename = useRef<RenameDialogHandle>(null);
   const list = useLoad(() => (user ? api<{ pages: API.Page[] }>("/v1/pages").then((r) => r.pages) : Promise.resolve(null)), [user]);
   const openDialog = () => dialog.current?.open();
   const pages = list.data;
@@ -75,7 +77,7 @@ export function Artifacts() {
               : !pages ? null
               : pages.length ? (
                 <ul className="list art-list" aria-label="Your artifacts">
-                  {pages.map((p) => <PageRow key={p.id} p={p} reload={list.reload} />)}
+                  {pages.map((p) => <PageRow key={p.id} p={p} reload={list.reload} rename={rename} />)}
                 </ul>
               ) : (
                 <div className="empty-state">
@@ -95,6 +97,11 @@ export function Artifacts() {
         </section>
       )}
       {user ? <NewArtifactDialog key={user} ref={dialog} reload={list.reload} /> : null}
+      {user ? <RenameDialog ref={rename} kind="page" onRenamed={(r) => {
+        toast(<span>{`${r.previousName} is now `}<ExtLink href={r.url}>{bareUrl(r.url)}</ExtLink>{" "}
+          <button className="btn sm" type="button" onClick={() => void copyLink(r.url)}><Icon name="copy" />Copy link</button></span>, 10000);
+        void list.reload().then((ok) => ok && refocus(document.getElementById("pages-title")));
+      }} /> : null}
     </main>
   );
 }
@@ -155,7 +162,7 @@ function RowMenu({ id, label, children }: { id: string; label: string; children:
   );
 }
 
-function PageRow({ p, reload }: { p: API.Page; reload: () => Promise<boolean> }) {
+function PageRow({ p, reload, rename }: { p: API.Page; reload: () => Promise<boolean>; rename: React.RefObject<RenameDialogHandle | null> }) {
   const alive = useAlive();
   // This row's page: changed in place by its selects, and replaced by a list reload.
   const [row, setRow] = useState({ src: p, page: p });
@@ -265,6 +272,7 @@ function PageRow({ p, reload }: { p: API.Page; reload: () => Promise<boolean> })
             {canReplace ? <button className="menu-item" type="button" onClick={() => replaceRef.current?.click()}><Icon name="refresh" />Replace with an HTML file<SrOnly>{` (${label}, same link)`}</SrOnly></button> : null}
             {canReplace ? <button className="menu-item" type="button" onClick={() => replaceDirRef.current?.click()}><Icon name="folder" />Replace with a folder<SrOnly>{` (${label}, same link)`}</SrOnly></button> : null}
             {manage ? <Link className="menu-item" to="/share/$name" params={{ name: page.name }}><Icon name="users" />Share<SrOnly>{` ${label}`}</SrOnly></Link> : null}
+            {manage ? <button className="menu-item" type="button" aria-haspopup="dialog" onClick={() => rename.current?.open({ name: page.name, id: page.id })}><Icon name="globe" />Change address<SrOnly>{` of ${label}`}</SrOnly></button> : null}
             {page.access === "owner" ? <hr className="menu-sep" /> : null}
             {page.access === "owner" ? <button className="menu-item danger" type="button" id={`delete-page-${page.id}`} onClick={() => void remove()}><Icon name="trash" />Delete<SrOnly>{` ${label}`}</SrOnly></button> : null}
           </RowMenu>
