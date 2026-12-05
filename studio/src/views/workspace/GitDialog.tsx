@@ -7,6 +7,7 @@ import { gitCode, type GitFile, type GitWorkspace, type ProjectGitState, type Pu
 import { api, errorMessage, json } from "../../lib/api.ts";
 import { toast } from "../../lib/toast.tsx";
 import { ExtLink, Icon } from "../../ui/icons.tsx";
+import { canCreateRepo, GitInstallNeeded } from "../../ui/GitInstall.tsx";
 
 export interface GitDialogHandle {
   open(): void;
@@ -55,7 +56,7 @@ export function GitDialog({ ref, git, app, files, hydrate, reserve, onPull = () 
     const app = appRef.current;
     setError(null);
     const me = await api<API.MeGit>("/v1/me/git").catch(() => null);
-    if (!me) return setLoad({ me: { provider: "github", available: false, kind: null, connected: false, login: null, status: null, installUrl: null }, status: null, repos: null, linked: null });
+    if (!me) return setLoad({ me: { provider: "github", available: false, kind: null, connected: false, login: null, status: null, installUrl: null, installation: "unknown" }, status: null, repos: null, linked: null });
     let status: API.GitStatus | null = null, repos: API.GitRepo[] | null = null, linked: API.AppRepo | null = null, err: string | undefined;
     let pull: PullRequest | null | undefined, aside: Aside[] | undefined;
     try {
@@ -87,6 +88,13 @@ export function GitDialog({ ref, git, app, files, hydrate, reserve, onPull = () 
     }
     setLoad({ me, status, repos, linked, pull, aside, error: err });
   }
+
+  // Back from installing the GitHub App (another tab): whether a repository can be created now.
+  useEffect(() => {
+    const f = () => { if (dlg.current?.open && !git?.state && load?.me.installation && load.me.installation !== "all" && load.me.installation !== "unknown") void refresh(); };
+    addEventListener("focus", f);
+    return () => removeEventListener("focus", f);
+  });
 
   useImperativeHandle(ref, () => ({
     open() {
@@ -323,6 +331,7 @@ export function GitDialog({ ref, git, app, files, hydrate, reserve, onPull = () 
                 </div>
                 <label className="check"><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /> Private</label>
                 <p className="muted small">This workspace's files are pushed to it (never local secrets: .env.local, .dev.vars and the like).</p>
+                <GitInstallNeeded g={me!} />
               </>
             ) : (
               <>
@@ -341,7 +350,7 @@ export function GitDialog({ ref, git, app, files, hydrate, reserve, onPull = () 
             )}
             {me!.installUrl ? <p className="muted small">Missing a repository? <ExtLink href={me!.installUrl}>Choose which repositories Cresslet can reach</ExtLink>.</p> : null}
             <div className="row">
-              <button className="btn primary" type="submit" id="git-link" disabled={!!busy || (mode === "link" && !initial)}>{mode === "create" ? "Create and push" : "Link"}</button>
+              <button className="btn primary" type="submit" id="git-link" disabled={!!busy || (mode === "link" && !initial) || (mode === "create" && !canCreateRepo(me!))}>{mode === "create" ? "Create and push" : "Link"}</button>
             </div>
           </form>
         )}

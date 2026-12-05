@@ -11,6 +11,7 @@ import { useAlive, useLoad } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.tsx";
 import { DataTable, FormError } from "../../ui/bits.tsx";
 import { ExtLink, Icon } from "../../ui/icons.tsx";
+import { canCreateRepo, GitInstallNeeded } from "../../ui/GitInstall.tsx";
 import { RenameDialog, type RenameDialogHandle } from "../../ui/RenameDialog.tsx";
 import { gitCode } from "../../../git.ts";
 import { connectGithub } from "../workspace/GitDialog.tsx";
@@ -284,10 +285,10 @@ function Repository() {
   const reloadRepos = repos.reload;
   useEffect(() => {
     if (!active || linked) return;
-    const f = () => void reloadRepos();
+    const f = () => { void reloadRepos(); void me.reload(); };
     addEventListener("focus", f);
     return () => removeEventListener("focus", f);
-  }, [active, linked, reloadRepos]);
+  }, [active, linked, reloadRepos, me.reload]);
   // GitHub access revoked since /v1/me/git said active: show Reconnect.
   const reloadMe = me.reload;
   const reauth = (e: unknown) => void (gitCode(e) === "git_reauth_required" && reloadMe());
@@ -395,6 +396,7 @@ function Repository() {
                 <input id="repo-name" className="input" required pattern="[\w.\-]{1,100}" value={repoName} onChange={(e) => setRepoName(e.target.value)} />
               </div>
               <label className="check"><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /><span>Private</span></label>
+              <GitInstallNeeded g={g} />
             </>
           ) : (
             <>
@@ -415,7 +417,7 @@ function Repository() {
           {g.installUrl ? <p className="muted small">Missing a repository? <ExtLink href={g.installUrl}>Choose which repositories Cresslet can reach</ExtLink>.</p> : null}
           {repos.error ? <p className="error small">{repos.error.message}</p> : null}
           <div className="row start">
-            <button className="btn primary" type="submit" id="repo-link" disabled={!!busy || (mode === "create" ? !deployed : !pick || !initial || (initial === "deploy" && !deployed))}>
+            <button className="btn primary" type="submit" id="repo-link" disabled={!!busy || (mode === "create" ? !deployed || !canCreateRepo(g) : !pick || !initial || (initial === "deploy" && !deployed))}>
               <Icon name="github" />{mode === "create" ? "Create and push" : "Link"}
             </button>
           </div>

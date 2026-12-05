@@ -42,6 +42,8 @@ export async function fakeGithub(opts: { clientId: string; clientSecret: string 
   let tagListing: Map<string, string> | null = null;
   let expiresIn = 0; // seconds; 0 = tokens don't expire
   let badSecret = false;
+  /** Accounts the app isn't installed on with all repositories: repository creation is refused, as GitHub does. */
+  const noInstall = new Set<string>();
   const checks = new Map<string, { status: string; conclusion: string | null }[]>(); // commit → check runs
   let authorizeAs: GhUser | null = null;
   let n = 0;
@@ -174,12 +176,17 @@ export async function fakeGithub(opts: { clientId: string; clientSecret: string 
     stats.calls.push({ login: u.login, method: req.method!, path: p });
     const body = raw ? JSON.parse(raw) : {};
     if (p === "/user") return json(200, { id: u.id, login: u.login, email: null });
+    if (p === "/user/installations") {
+      const off = noInstall.has(u.login);
+      return json(200, { total_count: off ? 0 : 1, installations: off ? [] : [{ id: u.id, account: { login: u.login }, repository_selection: "all" }] });
+    }
     if (p === "/user/emails") return json(200, [{ email: u.email, primary: true, verified: true }]);
     if (p === "/user/repos" && req.method === "GET") {
       return json(200, [...repos.values()].filter((r) => r.push.has(u.login) || r.owner === u.login).map((r) => repoJson(r, u)));
     }
     if ((p === "/user/repos" || p.startsWith("/orgs/")) && req.method === "POST") {
       const owner = p === "/user/repos" ? u.login : p.split("/")[2];
+      if (noInstall.has(owner)) return json(403, { message: "Resource not accessible by integration" });
       if (repos.has(`${owner}/${body.name}`)) return json(422, { message: "Repository creation failed.", errors: [{ message: "name already exists on this account" }] });
       const r = addRepo(owner, body.name, [u.login], !!body.auto_init);
       r.private = body.private;
@@ -449,6 +456,7 @@ export async function fakeGithub(opts: { clientId: string; clientSecret: string 
     check: (sha: string, status: string, conclusion: string | null) => checks.set(sha, [{ status, conclusion }]),
     /** Make the token endpoint fail the way a wrong client secret does. */
     breakClientSecret: (on: boolean) => { badSecret = on; },
+    uninstall: (login: string, on = true) => { on ? noInstall.add(login) : noInstall.delete(login); },
     /** The files at a branch's head (utf8). */
     files(full: string, branch = "main") {
       const r = repos.get(full)!;

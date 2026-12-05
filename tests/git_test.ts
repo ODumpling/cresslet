@@ -95,7 +95,7 @@ test("connect GitHub: tokens sealed server-side, status without them, disconnect
   const before = await t.send("GET", "/v1/me/git", tok);
   assert.deepEqual(before.body, {
     provider: "github", available: true, kind: "app", connected: false, login: null, status: null,
-    installUrl: `${t.gh.base}/apps/cresslet-test/installations/new`,
+    installUrl: `${t.gh.base}/apps/cresslet-test/installations/new`, installation: "unknown",
   });
   const back = await t.connect(tok, octo);
   assert.equal(back.origin + back.pathname, "http://test.local/apps/shop");
@@ -168,14 +168,16 @@ test("tokens refresh before they expire (once, however many calls); a revoked re
   // Reconnecting makes it active again; then a bad refresh token also lands on git_reauth_required.
   t.gh.setExpiresIn(60);
   await t.connect(tok, t.gh.user("octo"));
+  // (Its installation check refreshes the short-lived token: one more refresh.)
   assert.equal((await t.send("GET", "/v1/me/git", tok)).body.status, "active");
+  assert.equal(t.gh.stats.refreshes, 2);
   t.gh.revokeAll();
   const r2 = await t.send("GET", "/v1/git/github/repos", tok);
   assert.equal(r2.body.error, "git_reauth_required");
-  assert.equal(t.gh.stats.refreshes, 2);
+  assert.equal(t.gh.stats.refreshes, 3);
   assert.equal((await t.send("GET", "/v1/me/git", tok)).body.status, "expired"); // kept (on Postgres too)
   assert.equal((await t.send("GET", "/v1/git/github/repos", tok)).body.error, "git_reauth_required");
-  assert.equal(t.gh.stats.refreshes, 2); // not tried again
+  assert.equal(t.gh.stats.refreshes, 3); // not tried again
 }));
 
 test("sealed tokens are bound to their account: swapped between rows they don't decrypt", async () => {
@@ -206,6 +208,14 @@ test("link a repository and push: secrets stripped, commits authored as the user
   // Not connected yet.
   assert.equal((await t.send("POST", "/v1/apps/shop/git/connect", tok, { owner: "octo", repo: "shop" })).body.error, "git_not_connected");
   await t.connect(tok, octo);
+  // The GitHub App not installed on the account (or only on some repositories): said how to fix it.
+  assert.equal((await t.send("GET", "/v1/me/git", tok)).body.installation, "all");
+  t.gh.uninstall("octo");
+  assert.equal((await t.send("GET", "/v1/me/git", tok)).body.installation, "none");
+  const refused = await t.send("POST", "/v1/git/github/repos", tok, { name: "shop" });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.error, "git_app_not_installed");
+  t.gh.uninstall("octo", false);
   const created = await t.send("POST", "/v1/git/github/repos", tok, { name: "shop" });
   assert.equal(created.status, 201);
   assert.equal(created.body.repo.fullName, "octo/shop");

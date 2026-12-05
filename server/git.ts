@@ -205,8 +205,23 @@ export class GitHub implements SourceControlProvider {
     if (r.status === 422) {
       throw new HttpError(409, r.body?.errors?.[0]?.message ?? r.body?.message ?? "couldn't create that repository", "repo_exists");
     }
+    // A GitHub App's user token creates repositories only where the app is installed with access to all of the
+    // account's repositories (and has Administration write): elsewhere GitHub says "Resource not accessible by integration".
+    if (r.status === 403 && /not accessible by integration/i.test(r.body?.message ?? "")) {
+      throw new HttpError(403, `Cresslet's GitHub App can't create repositories on ${input.owner ?? "your account"}: install it there with access to All repositories (Choose which repositories Cresslet can reach), or create the repository on GitHub and link it`, "git_app_not_installed");
+    }
     if (r.status < 200 || r.status >= 300) throw ghError(r.status, r.body?.message);
     return this.#info(r.body);
+  }
+
+  /**
+   * The GitHub App's installation on `login`'s own account, as this user's token sees it: `all` repositories,
+   * `selected` ones, or null (not installed there). Creating repositories needs `all`.
+   */
+  async installation(login: string): Promise<"all" | "selected" | null> {
+    const r = await this.ok<{ installations?: { account?: { login?: string }; repository_selection?: string }[] }>("GET", "/user/installations?per_page=100");
+    const mine = r.installations?.find((i) => i.account?.login?.toLowerCase() === login.toLowerCase());
+    return mine ? (mine.repository_selection === "all" ? "all" : "selected") : null;
   }
 
   async repo(r: Repo) {
@@ -1051,6 +1066,11 @@ export function gitRoutes(
   app.get("/me/git", async (c) => {
     const a = accountWide(c, "read");
     const conn = gh ? await store.getGitConnection(a.id, provider) : undefined;
+    // A GitHub App only reaches what it's installed on: connecting authorizes it, never installs it.
+    let installation: "all" | "selected" | null | undefined;
+    if (gh?.kind === "app" && conn?.status === "active") {
+      installation = await as(a).then(({ client, conn }) => client.installation(conn.login)).catch(() => undefined);
+    }
     return c.json({
       provider,
       available: !!gh,
@@ -1059,6 +1079,7 @@ export function gitRoutes(
       login: conn?.login ?? null,
       status: conn?.status ?? null,
       installUrl: gh?.installUrl ?? null,
+      installation: installation === undefined ? "unknown" : installation ?? "none",
     });
   });
 
