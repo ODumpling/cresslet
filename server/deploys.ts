@@ -25,7 +25,7 @@ export interface DeployInput {
 }
 
 /** Never stored as source (or committed to a repository): local secrets, build output, dependencies, VCS. */
-export const NOT_SOURCE = /(?:^|\/)(?:node_modules|\.git|\.cresslet|\.env[^/]*)\/|^dist\/|(?:^|\/)\.env[^/]*(?:local|cresslet)[^/]*$|(?:^|\/)(?:\.envrc[^/]*|\.dev\.vars(?:[._-][^/]*)?)$/i;
+export const NOT_SOURCE = /(?:^|\/)(?:node_modules|\.git|\.cresslet|\.env[^/]*)\/|^(?:dist|\.cresslet-attachments)\/|(?:^|\/)\.env[^/]*(?:local|cresslet)[^/]*$|(?:^|\/)(?:\.envrc[^/]*|\.dev\.vars(?:[._-][^/]*)?)$/i;
 // Any .env-prefixed file (sanitized: only public entries kept).
 export const DOTENV = /(?:^|\/)\.env[^/]*$/i;
 /** Other dotenv files keep only what the build exposes to the client anyway (docs/app-format.md). */
