@@ -2,6 +2,7 @@
 // Anthropic client. No network, no browser (tests/e2e/builder.ts drives the real pane).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { deflateRawSync } from "node:zlib";
 import "./studio-imports.ts"; // studio modules' ./x.js imports → x.ts
 
 const mod = "../studio/builder.ts"; // browser module: typed by studio/tsconfig.json, not this program
@@ -25,9 +26,10 @@ function fakeContainer(files: Record<string, string> = {}, commands: Record<stri
     spawnEnv,
     files: fs,
     fs: {
-      async readFile(p: string) {
+      async readFile(p: string, encoding?: string) {
         if (!fs.has(p)) throw new Error(`ENOENT: ${p}`);
-        return fs.get(p);
+        const d: unknown = fs.get(p); // a zip's files are bytes
+        return encoding && d instanceof Uint8Array ? new TextDecoder().decode(d) : d;
       },
       async writeFile(p: string, d: string) {
         fs.set(p, d);
@@ -36,8 +38,10 @@ function fakeContainer(files: Record<string, string> = {}, commands: Record<stri
         return fs.has(p) || dirs().has(p);
       },
       async mkdir() {},
-      async rm(p: string) {
-        if (!fs.delete(p)) throw new Error(`ENOENT: ${p}`);
+      async rm(p: string, opts?: { recursive?: boolean }) {
+        const inside = opts?.recursive ? [...fs.keys()].filter((k) => k.startsWith(p + "/")) : [];
+        for (const k of inside) fs.delete(k);
+        if (!fs.delete(p) && !inside.length) throw new Error(`ENOENT: ${p}`);
       },
       async readdir(p: string) {
         const names = new Map<string, boolean>();
@@ -388,9 +392,11 @@ test("cresslet deploy from the builder: asks first, deploys to the app it named,
   }) as typeof fetch;
   const ctx = (env: Json = {}) => ({ args: ["deploy"], env, stdout: { write() {} }, stderr: { write() {} }, signal: new AbortController().signal });
   try {
-    // the user's own terminal: no question
+    // the user's own terminal: no question; zips uploaded to the AI builder are removed once deployed
+    c.files.set("/project/.cresslet-attachments/brief/spec.md", "# Spec");
     assert.equal(await command(ctx()), 0);
     assert.deepEqual(asked, []);
+    assert.deepEqual([...c.files.keys()].filter((k) => k.includes(".cresslet-attachments")), []);
     assert.equal(JSON.parse(c.files.get("/project/cresslet.json")!).name, "new-app");
     c.files.set("/project/cresslet.json", '{"routes":["/api/*"]}'); // unnamed again
     // while a builder command runs, even with the marker unset: asked; declined → nothing sent
@@ -941,6 +947,124 @@ test("attachments go to Claude with the message, named, and count against the ch
   assert.equal(api.calls.length, 2);
   assert.match(events.at(-1).text, /Not sent: .*Start a new chat/);
   assert.equal(agent.busy, false);
+});
+
+/** A zip of `entries` (deflated unless `stored`), as an archiver writes one. */
+function makeZip(entries: { name: string; data?: string | Uint8Array; stored?: boolean; mode?: number }[]): Uint8Array {
+  const locals: Buffer[] = [], central: Buffer[] = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = Buffer.from(e.name), raw = Buffer.from(e.data ?? "");
+    const packed = e.name.endsWith("/") || e.stored ? raw : deflateRawSync(raw);
+    const method = packed === raw ? 0 : 8;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(0x800, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(0x800, 8);
+    cd.writeUInt16LE(method, 10);
+    cd.writeUInt32LE(packed.length, 20);
+    cd.writeUInt32LE(raw.length, 24);
+    cd.writeUInt16LE(name.length, 28);
+    cd.writeUInt32LE(((e.mode ?? 0o100644) << 16) >>> 0, 38);
+    cd.writeUInt32LE(offset, 42);
+    locals.push(local, name, packed);
+    central.push(cd, name);
+    offset += local.length + name.length + packed.length;
+  }
+  const size = central.reduce((n, b) => n + b.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(size, 12);
+  end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...locals, ...central, end]));
+}
+
+test("unzip: stored and deflated files; directories and symlinks left out; damaged, encrypted or too big refused", async () => {
+  const { unzip } = await import("../studio/unzip.ts");
+  const limits = { maxFiles: 100, maxBytes: 1_000_000 };
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);
+  const files = await unzip(makeZip([
+    { name: "app/" },
+    { name: "app/README.md", data: "# Hello ".repeat(50) },
+    { name: "app/logo.png", data: png, stored: true },
+    { name: "app/link", data: "README.md", mode: 0o120777 },
+  ]), limits);
+  assert.deepEqual(files.map((f) => f.path), ["app/README.md", "app/logo.png"]);
+  assert.equal(new TextDecoder().decode(files[0].data), "# Hello ".repeat(50));
+  assert.deepEqual(files[1].data, png);
+  await assert.rejects(unzip(new TextEncoder().encode("not a zip at all, just text"), limits), /isn't a zip archive/);
+  await assert.rejects(unzip(makeZip([{ name: "a.txt", data: "x".repeat(2000) }]), { maxFiles: 10, maxBytes: 1000 }), /unpacks to more than/);
+  await assert.rejects(unzip(makeZip([{ name: "a" }, { name: "b" }]), { maxFiles: 1, maxBytes: 1000 }), /more than 1 files/);
+  const encrypted = makeZip([{ name: "a.txt", data: "secret" }]);
+  const cd = encrypted.length - 22 - 46 - "a.txt".length;
+  encrypted[cd + 8] |= 1;
+  await assert.rejects(unzip(encrypted, limits), /encrypted/);
+  // a deflated entry that unpacks to more than the archive says (a zip bomb's trick): refused
+  const lying = makeZip([{ name: "a.txt", data: "a".repeat(5000) }]);
+  new DataView(lying.buffer).setUint32(lying.length - 22 - 46 - "a.txt".length + 24, 10, true);
+  await assert.rejects(unzip(lying, limits), /damaged/);
+});
+
+test("zip uploads: unpacked into .cresslet-attachments/<name> for Claude's file tools, local only, named in the message", async () => {
+  const { unpackArchive, isArchive, UPLOADS } = await import(mod);
+  const { localOnly } = await import("../studio/cresslet-plugin.ts");
+  const { NOT_SOURCE } = await import("../server/deploys.ts");
+  const c = fakeContainer({ "index.html": "<p>hi</p>", ".cresslet-attachments/brand-kit/old.txt": "stale" });
+  const zip = new File([makeZip([
+    { name: "brand-kit-main/colors.css", data: ":root { --brand: #f60; }" },
+    { name: "brand-kit-main/img/logo.png", data: new Uint8Array([0x89, 0x50]) },
+    { name: "brand-kit-main/../../escape.txt", data: "no" },
+    { name: "brand-kit-main/.env", data: "KEY=1" },
+    { name: "brand-kit-main/.git/config", data: "x" },
+    { name: "__MACOSX/brand-kit-main/._colors.css", data: "x" },
+    { name: "brand-kit-main/.DS_Store", data: "x" },
+  ]) as Uint8Array<ArrayBuffer>], "Brand Kit.zip", { type: "application/zip" });
+  assert.ok(isArchive(zip));
+  assert.ok(isArchive(new File([], "x.ZIP")));
+  assert.ok(!isArchive(new File([], "x.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })));
+  const a = await unpackArchive(c, zip);
+  assert.deepEqual(a, { name: "Brand Kit.zip", kind: "archive", dir: ".cresslet-attachments/Brand-Kit", files: 2 });
+  const unpacked = [...c.files.keys()].filter((k) => k.startsWith("/project/.cresslet-attachments/")).sort();
+  assert.deepEqual(unpacked, ["/project/.cresslet-attachments/Brand-Kit/colors.css", "/project/.cresslet-attachments/Brand-Kit/img/logo.png", "/project/.cresslet-attachments/brand-kit/old.txt"]);
+  // unpacked again: the folder is replaced, not added to
+  c.files.set("/project/.cresslet-attachments/Brand-Kit/gone.txt", "x");
+  await unpackArchive(c, zip);
+  assert.ok(!c.files.has("/project/.cresslet-attachments/Brand-Kit/gone.txt"));
+  await assert.rejects(unpackArchive(c, new File(["plain text"], "notes.zip")), /notes\.zip isn't a zip archive/);
+  await assert.rejects(unpackArchive(c, new File([makeZip([{ name: "__MACOSX/x", data: "x" }]) as Uint8Array<ArrayBuffer>], "empty.zip")), /empty\.zip has no files/);
+
+  // Claude reads it with its tools; the whole-project listing names the folder without its files
+  const tools = createTools(c);
+  assert.equal((await tools.execute("read_file", { path: ".cresslet-attachments/Brand-Kit/colors.css" })).text, ":root { --brand: #f60; }");
+  const all = (await tools.execute("list_files", {})).text;
+  assert.match(all, /^\.cresslet-attachments\/ \(zips the user uploaded; list_files with dir/m);
+  assert.doesNotMatch(all, /colors\.css/);
+  assert.match((await tools.execute("list_files", { dir: UPLOADS })).text, /Brand-Kit\/colors\.css/);
+
+  // never committed or deployed (the studio's and the server's source rules); only at the project root
+  for (const local of [localOnly, (p: string) => NOT_SOURCE.test(p)]) {
+    assert.ok(local(".cresslet-attachments/Brand-Kit/colors.css"));
+    assert.ok(!local("src/.cresslet-attachments.ts"));
+  }
+
+  // the message says where it is, and it doesn't count toward the chat's attachment limit
+  const api = fakeClient([{ text: ["ok"], content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }]);
+  const agent = createAgent({ client: async () => api, tools });
+  await agent.send("Use these colours", [a, { name: "data.csv", kind: "text", data: "a,b" }]);
+  const content = api.calls[0].params.messages[0].content;
+  assert.equal(content.length, 4);
+  assert.equal(content[0].type, "document");
+  assert.match(content[1].text, /attached this file.*data\.csv/);
+  assert.match(content[2].text, /uploaded a zip.*Brand Kit\.zip \(2 files, unpacked into \.cresslet-attachments\/Brand-Kit\/\).*isn't committed or deployed.*removed after the next deploy/);
+  assert.deepEqual(content[3], { type: "text", text: "Use these colours" });
 });
 
 test("deploy on a linked app: commit the branch, merge it into main, build main (loading its files if main moved)", async () => {

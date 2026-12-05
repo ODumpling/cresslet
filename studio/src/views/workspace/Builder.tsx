@@ -8,7 +8,7 @@
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Container } from "../../../vendor/cresslet-container/cresslet-container.js";
-import { anthropicClient, apiKey, createAgent, createTools, creditsClient, errorText, MAX_FILES, MAX_IMAGE_BYTES, readAttachment, type AgentEvent, type Attachment, type ShrinkImage, type ToolResult } from "../../../builder.ts";
+import { anthropicClient, apiKey, createAgent, createTools, creditsClient, errorText, isArchive, MAX_FILES, MAX_IMAGE_BYTES, readAttachment, unpackArchive, type AgentEvent, type Attachment, type ShrinkImage, type ToolResult } from "../../../builder.ts";
 import { connectBridge, createBridgeDispatcher, type BridgeState } from "../../../mcp-bridge.ts";
 import { connectPresence, installIdentity, pauses, type Install, type Presence, type PresenceState } from "../../../live-link.ts";
 import type * as API from "../../../api-types.ts";
@@ -630,15 +630,19 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
     const read: Attached[] = [];
     for (const f of picked.slice(0, Math.max(0, room))) {
       try {
-        read.push({ ...await readAttachment(f, shrinkImage), id: ++fileId.current });
+        // A zip is unpacked into the project (builder.ts unpackArchive); the rest go with the message.
+        read.push({ ...await (isArchive(f) ? unpackArchive(c, f) : readAttachment(f, shrinkImage)), id: ++fileId.current });
       } catch (x) {
         errors.push(`${(x as Error).message}.`);
       }
     }
     if (r.gone) return;
-    if (read.length) setFiles((xs) => [...xs, ...read].slice(0, MAX_FILES));
+    // A zip unpacked again into the same folder replaces the one attached before.
+    const dirs = new Set(read.flatMap((f) => (f.kind === "archive" ? [f.dir] : [])));
+    if (read.length) setFiles((xs) => [...xs.filter((x) => x.kind !== "archive" || !dirs.has(x.dir)), ...read].slice(0, MAX_FILES));
     setFileError(errors.join(" "));
-    setStatus([read.length ? `Attached ${read.map((f) => f.name).join(", ")}` : "", ...errors].filter(Boolean).join(". "));
+    const said = (f: Attached) => (f.kind === "archive" ? `${f.name} (${f.files} ${f.files === 1 ? "file" : "files"} unpacked into ${f.dir})` : f.name);
+    setStatus([read.length ? `Attached ${read.map(said).join(", ")}` : "", ...errors].filter(Boolean).join(". "));
   }
   const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
 
@@ -1129,9 +1133,10 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
                 {files.map((f) => (
                   <li key={f.id} className="file-chip">
                     <Icon name="paperclip" />
-                    <span className="file-name" title={f.name}>{f.name}</span>
+                    <span className="file-name" title={f.kind === "archive" ? `${f.name}: ${f.files} ${f.files === 1 ? "file" : "files"} unpacked into ${f.dir} (local only; removed after a deploy)` : f.name}>{f.name}</span>
                     <button type="button" className="icon-btn chip-x" aria-label={`Remove ${f.name}`} title="Remove" onClick={() => {
                       setFiles((xs) => xs.filter((x) => x.id !== f.id));
+                      if (f.kind === "archive") void c.fs.rm(`${c.workdir}/${f.dir}`, { recursive: true }).catch(() => {}); // not sent: its files go too
                       setStatus(`Removed ${f.name}`);
                       chatFocus();
                     }}><Icon name="x" /></button>
@@ -1159,7 +1164,7 @@ export function Builder({ c, devLog, onChange, open, setOpen, git, commandRev = 
                 void attach(e.target.files ?? []);
                 e.target.value = ""; // the same file can be picked again
               }} />
-              <button className="icon-btn" id="builder-attach" type="button" aria-label="Attach files" title="Attach files: images, PDFs or text, for Claude to read" onClick={() => fileRef.current?.click()}>
+              <button className="icon-btn" id="builder-attach" type="button" aria-label="Attach files" title="Attach files: images, PDFs, text or a zip, for Claude to read" onClick={() => fileRef.current?.click()}>
                 <Icon name="paperclip" />
               </button>
               <span className="credits" id="builder-credits" hidden={!credited || !credits} title={credits?.title} data-low={credits?.low ? "" : undefined}>{credits?.text}</span>

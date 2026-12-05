@@ -1,5 +1,6 @@
 // Registers the `cresslet` command inside cresslet-container so `cresslet dev|build|deploy`
 // behave like the real CLI, entirely in the browser.
+import { UPLOADS } from "./builder.ts";
 import { createStartBuilder, isStartApp } from "./start-build.js";
 import { staticUrl } from "./static-url.js";
 import type { CommandContext, Container, FileSystemTree, ProjectWorker } from "./vendor/cresslet-container/cresslet-container.js";
@@ -43,7 +44,7 @@ export function parseDotenv(text: string) {
 }
 
 // Keep in sync with server/deploys.ts (NOT_SOURCE, DOTENV, publicDotenv).
-const NOT_SOURCE = /(?:^|\/)(?:node_modules|\.git|\.cresslet|\.env[^/]*)\/|^dist\/|(?:^|\/)\.env[^/]*(?:local|cresslet)[^/]*$|(?:^|\/)(?:\.envrc[^/]*|\.dev\.vars(?:[._-][^/]*)?)$/i;
+const NOT_SOURCE = /(?:^|\/)(?:node_modules|\.git|\.cresslet|\.env[^/]*)\/|^(?:dist|\.cresslet-attachments)\/|(?:^|\/)\.env[^/]*(?:local|cresslet)[^/]*$|(?:^|\/)(?:\.envrc[^/]*|\.dev\.vars(?:[._-][^/]*)?)$/i;
 // Any .env-prefixed file (sanitized: only public entries kept).
 const DOTENV = /(?:^|\/)\.env[^/]*$/i;
 /**
@@ -380,6 +381,10 @@ export function createCresslet(c: Container, opts: CressletOptions) {
     if (body.deploy?.warning) log(`warning: ${body.deploy.warning}`);
     // An anonymous app from before every app needed an account: it expires, and can't be kept.
     if (!body.app.claimed && body.app.expiresAt) log(`no owner: expires ${new Date(body.app.expiresAt).toLocaleString()}`);
+    // Zips uploaded to the AI builder were source material for what's now deployed: they go.
+    if (await c.fs.exists(p(UPLOADS)).catch(() => false)) {
+      await c.fs.rm(p(UPLOADS), { recursive: true }).then(() => log(`removed ${UPLOADS} (zips uploaded to the AI builder)`), () => {});
+    }
     // (Production's deploy: the project's app and what's live. A staging deploy changes neither.)
     if (!target.env) opts.onDeployed?.(body);
     return body;

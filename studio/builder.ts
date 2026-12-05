@@ -5,6 +5,7 @@
 // No DOM here (src/views/workspace/Builder.tsx renders): the loop and the tools also run under node for tests/builder_test.ts.
 import type { Container } from "./vendor/cresslet-container/cresslet-container.js";
 import type { Anthropic, ContentBlockParam, MessageParam, MessageStream, StopReason, Tool, ToolResultBlockParam } from "./vendor/anthropic.js";
+import { unzip } from "./unzip.ts";
 
 export const MODEL = "claude-opus-5-5";
 const MAX_TOKENS = 64000;
@@ -97,7 +98,18 @@ export const MAX_FILES = 20; // in one message
 export type Attachment =
   | { name: string; kind: "image"; mediaType: ImageType; data: string }
   | { name: string; kind: "pdf"; data: string }
-  | { name: string; kind: "text"; data: string };
+  | { name: string; kind: "text"; data: string }
+  | Archive;
+
+// A zip is unpacked into the project instead, under UPLOADS (one folder per zip), where Claude reads it with its file
+// tools: it isn't sent with the message, so it doesn't count toward MAX_ATTACHED. UPLOADS is local only (NOT_SOURCE
+// in cresslet-plugin.ts and server/deploys.ts: never committed or deployed) and is removed after a deploy.
+export const UPLOADS = ".cresslet-attachments";
+export const MAX_ARCHIVE_BYTES = 50_000_000;
+export const MAX_UNPACKED_BYTES = 200_000_000;
+export const MAX_UNPACKED_FILES = 5000;
+/** A zip unpacked into `dir` (UPLOADS/<its name>), `files` files in it. */
+export type Archive = { name: string; kind: "archive"; dir: string; files: number };
 
 /** Re-encodes an image the API won't take (too big, or a type such as HEIC) as a smaller supported one; null if it can't. */
 export type ShrinkImage = (file: File) => Promise<{ mediaType: string; bytes: Uint8Array } | null>;
@@ -144,16 +156,61 @@ export async function readAttachment(file: File, shrink?: ShrinkImage): Promise<
   return { name, kind: "text", data: text };
 }
 
-/** The attachments as the message's content blocks, then a note naming them. */
+export const isArchive = (file: File) => /\.zip$/i.test(file.name) || ["application/zip", "application/x-zip-compressed"].includes(file.type.toLowerCase());
+
+/**
+ * Unpacks a zip into UPLOADS/<its name> (replacing a folder of that name), for Claude to read with its file tools.
+ * Entries that would leave the folder, local secret files, .git and macOS metadata are left out; a single top-level
+ * folder holding everything (GitHub's repo-main/) is dropped. Throws, saying why, for a zip it can't unpack.
+ */
+export async function unpackArchive(c: Pick<Container, "fs" | "workdir">, file: File): Promise<Archive> {
+  const name = file.name.replace(/[\r\n]/g, " ").slice(0, 200) || "archive.zip";
+  if (file.size > MAX_ARCHIVE_BYTES) throw new Error(`${name} is ${mb(file.size)}; zips can be up to ${mb(MAX_ARCHIVE_BYTES)}`);
+  let entries;
+  try {
+    entries = await unzip(new Uint8Array(await file.arrayBuffer()), { maxFiles: MAX_UNPACKED_FILES, maxBytes: MAX_UNPACKED_BYTES });
+  } catch (e) {
+    throw new Error(`${name} ${(e as Error).message}`);
+  }
+  let files = entries.flatMap(({ path, data }) => {
+    const parts = path.replace(/\\/g, "/").split("/").filter((s) => s && s !== ".");
+    const rel = parts.join("/");
+    if (!parts.length || path.startsWith("/") || /^[a-z]:/i.test(path) || parts.includes("..")) return [];
+    if (parts[0] === "__MACOSX" || parts.at(-1) === ".DS_Store" || SECRET.test(rel) || /(?:^|\/)\.git(?:\/|$)/.test(rel)) return [];
+    return [{ rel, data }];
+  });
+  const top = files[0]?.rel.split("/")[0];
+  if (top && files.every((f) => f.rel.startsWith(`${top}/`))) files = files.map((f) => ({ ...f, rel: f.rel.slice(top.length + 1) }));
+  if (!files.length) throw new Error(`${name} has no files`);
+  const dir = `${UPLOADS}/${name.replace(/\.zip$/i, "").replace(/[^\w.-]+/g, "-").replace(/^[.-]+/, "") || "archive"}`;
+  const abs = (rel: string) => `${c.workdir}/${dir}${rel ? `/${rel}` : ""}`;
+  await c.fs.rm(abs(""), { recursive: true }).catch(() => {});
+  for (const f of files) {
+    const i = f.rel.lastIndexOf("/");
+    await c.fs.mkdir(abs(i > 0 ? f.rel.slice(0, i) : ""), { recursive: true });
+    await c.fs.writeFile(abs(f.rel), f.data);
+  }
+  return { name, kind: "archive", dir, files: files.length };
+}
+
+/** The attachments as the message's content blocks, then a note naming them (and where zips were unpacked). */
 export function attachmentBlocks(files: readonly Attachment[]): ContentBlockParam[] {
-  if (!files.length) return [];
-  const blocks: ContentBlockParam[] = files.map((f) => f.kind === "image"
+  const shown = files.filter((f): f is Exclude<Attachment, Archive> => f.kind !== "archive");
+  const archives = files.filter((f): f is Archive => f.kind === "archive");
+  const blocks: ContentBlockParam[] = shown.map((f) => f.kind === "image"
     ? { type: "image", source: { type: "base64", media_type: f.mediaType, data: f.data } }
     : { type: "document", title: f.name, source: f.kind === "pdf" ? { type: "base64", media_type: "application/pdf", data: f.data } : { type: "text", media_type: "text/plain", data: f.data } });
-  const names = files.map((f) => f.name).join(", ");
-  blocks.push({ type: "text", text: `[The user attached ${files.length === 1 ? "this file" : "these files"} to their message: ${names}. They're source material for the request, shown above; they aren't in the project's files. To use one's content in the app, write it into a project file.]` });
+  const names = shown.map((f) => f.name).join(", ");
+  if (shown.length) blocks.push({ type: "text", text: `[The user attached ${shown.length === 1 ? "this file" : "these files"} to their message: ${names}. They're source material for the request, shown above; they aren't in the project's files. To use one's content in the app, write it into a project file.]` });
+  if (archives.length) {
+    const where = archives.map((a) => `${a.name} (${a.files} ${a.files === 1 ? "file" : "files"}, unpacked into ${a.dir}/)`).join(", ");
+    blocks.push({ type: "text", text: `[The user uploaded ${archives.length === 1 ? "a zip" : "zips"} with their message: ${where}. It's source material for the request: read it with list_files and read_file (copy binary files such as images with run_command, e.g. cp). ${UPLOADS}/ is local only: it isn't committed or deployed, and it's removed after the next deploy. To use something from it in the app, write or copy it into the project's own files; don't import from ${UPLOADS}/.]` });
+  }
   return blocks;
 }
+
+/** Characters of attachment data a message's attachments add to the history (a zip's are in the project instead). */
+const attachmentSize = (files: readonly Attachment[]) => files.reduce((n, f) => n + (f.kind === "archive" ? 0 : f.data.length), 0);
 
 /** Characters of attachment data in a history (what MAX_ATTACHED caps). */
 export function attachedSize(messages: readonly MessageParam[]): number {
@@ -203,6 +260,11 @@ export function createTools(c: Pick<Container, "fs" | "spawn" | "workdir">, { de
       const rel = dir ? `${dir}/${e.name}` : e.name;
       if (SKIP.test(rel)) continue;
       if (out.length >= MAX_LIST) break;
+      // Uploaded zips can hold thousands of files: listed only when asked for.
+      if (rel === UPLOADS && e.isDirectory()) {
+        out.push(`${rel}/ (zips the user uploaded; list_files with dir "${rel}" to see their files)`);
+        continue;
+      }
       if (SECRET.test(rel)) out.push(`${rel}${e.isDirectory() ? "/" : ""} (local secrets, not readable)`);
       else if (e.isDirectory()) await list(rel, out);
       else out.push(rel);
@@ -455,7 +517,7 @@ export function createAgent({ client, tools, on = () => {}, model = MODEL, error
   /** `files`: attachments sent with the message (readAttachment); with them, `text` may be empty. */
   async function send(text: string, files: readonly Attachment[] = []) {
     if (ctl) throw new Error("already working");
-    const size = files.reduce((n, f) => n + f.data.length, 0);
+    const size = attachmentSize(files);
     if (size && attachedSize(messages) + size > MAX_ATTACHED) {
       on({ type: "notice", text: `Not sent: this chat's attached files would pass ${mb(MAX_ATTACHED)}, more than one request to Claude can carry. Start a new chat to attach them.`, error: true });
       return;
