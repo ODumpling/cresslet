@@ -231,7 +231,7 @@ try {
   // A hand edit after them: it goes into the top change (pushed with the deploy).
   await page.locator("#view-code").click();
   await page.locator('#tree button[data-path="src/App.tsx"]').click();
-  await page.locator(".cm-content").click();
+  await page.locator("#editor .view-lines").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("\n// edited in the studio\n");
   await page.locator("#git-btn .git-dirty").waitFor({ timeout: 30000 });
@@ -267,7 +267,7 @@ try {
   // own, which doesn't merge. Nothing goes live.
   const EDITS = "feat/edits-made-in-the-studio/1-edits-made-in-the-studio";
   await page.locator('#tree button[data-path="src/App.tsx"]').click();
-  await page.locator(".cm-content").click();
+  await page.locator("#editor .view-lines").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("// again\n");
   await page.locator("#git-btn .git-dirty").waitFor({ timeout: 30000 });
@@ -286,7 +286,7 @@ try {
   // merge (main as a parent), and Deploy fast-forwards main to it.
   await page.locator("#toast").getByRole("button", { name: "Resolve with the AI builder" }).click();
   await page.waitForFunction(() => (document.getElementById("builder-input") as HTMLTextAreaElement | null)?.value.includes("<<<<<<<"), null, { timeout: 30000 });
-  if (!(await page.locator(".cm-content").innerText()).includes(`<<<<<<< ${EDITS}`)) fail("markers not in the editor");
+  if (!(await page.locator("#editor .view-lines").innerText()).replace(/\u00a0/g, " ").includes(`<<<<<<< ${EDITS}`)) fail("markers not in the editor");
   await input.press("Enter");
   await page.locator(".msg.assistant", { hasText: "Resolved the conflict." }).waitFor({ timeout: 60000 });
   await page.locator("#builder-log .notice", { hasText: `Committed to ${EDITS}` }).waitFor({ timeout: 30000 });
@@ -304,7 +304,7 @@ try {
   gh.repo(full).protected.add("main");
   await page.locator("#view-code").click();
   await page.locator('#tree button[data-path="src/App.tsx"]').click();
-  await page.locator(".cm-content").click();
+  await page.locator("#editor .view-lines").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("// needs review\n");
   await page.locator("#git-btn .git-dirty").waitFor({ timeout: 30000 });

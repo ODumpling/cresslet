@@ -491,16 +491,28 @@ a.deploy-link:hover { color: var(--accent-text); }
 .pane-head .crumb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .tree { overflow: auto; padding: 6px; flex: 1; }
 .tree ul { list-style: none; margin: 0; padding: 0; }
-.tree li > button, .tree li > .dir {
-  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 26px; padding: 2px 8px;
-  padding-left: calc(8px + var(--depth, 0) * 14px); border: 0; border-radius: 6px; background: none;
+.tree li > button {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 2px 8px;
+  padding-left: calc(4px + var(--depth, 0) * 14px); border: 0; border-radius: 6px; background: none;
   font: 12.5px/1.3 var(--mono); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .tree li > button { color: var(--text); cursor: pointer; }
 .tree li > button:hover { background: var(--surface-3); }
 .tree li > button[aria-current="true"] { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 0 0 var(--accent-text); }
-.tree li > .dir { color: var(--text-2); }
-.tree .icon { width: 14px; height: 14px; color: var(--text-3); }
+.tree li > button.dir { color: var(--text-2); }
+.tree li > .dir {
+  display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 2px 8px; padding-left: calc(8px + var(--depth, 0) * 14px);
+  font: 12.5px/1.3 var(--mono); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tree .icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }
+.tree .chev { width: 12px; height: 12px; transition: transform .12s; }
+.tree .chev.open { transform: rotate(90deg); }
+.tree .chev-space { flex: none; width: 12px; }
+/* Where a drop lands: the folder dragged over (or the whole tree, for the root). */
+.tree.drop, .tree li.drop { background: var(--accent-soft); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--accent-text); }
+.tree-empty { margin: 12px 8px; color: var(--text-3); font-size: 12px; }
+.menu-key { margin-left: auto; font: 500 11px var(--mono); color: var(--text-3); }
+@media (prefers-reduced-motion: reduce) { .tree .chev { transition: none; } }
 .tree li > button[aria-current="true"] .icon { color: var(--accent-text); }
 /* the preview's database: tables (in the files column) and a query with its result */
 .db-tables-pane .db-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
@@ -516,15 +528,11 @@ a.deploy-link:hover { color: var(--accent-text); }
 .pane-foot { flex: none; padding: 4px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-2); }
 .pane-foot kbd { font: 500 11px var(--mono); padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--text); }
 .editor { flex: 1; min-height: 0; overflow: hidden; }
-/* The editor's ring sits on an overlay: CodeMirror's opaque layers and sticky gutters (z-index 200) cover its box. */
+/* The editor's ring sits on an overlay: Monaco's opaque layers (scrollbars, minimap, sticky scroll) cover its box. */
 .editor { position: relative; isolation: isolate; } /* its z-indexes stay below the toast and skip link */
 .editor:focus-within::after { content: ""; position: absolute; inset: 0; z-index: 201; pointer-events: none; outline: 2px solid var(--focus); outline-offset: -2px; }
 .terminal:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
-.editor .cm-editor.cm-focused { outline: none; }
-.editor .cm-editor { height: 100%; }
-.editor .cm-editor, .editor .cm-gutters { background: var(--surface) !important; }
-.editor .cm-gutters { border-right: 1px solid var(--line) !important; color: var(--text-3) !important; }
-.editor .cm-scroller { font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+.editor .monaco-editor { outline: none; }
 .preview-head { gap: 8px; padding: 0 8px; background: var(--surface-2); }
 .urlbar {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 4px 0 6px;

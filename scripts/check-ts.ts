@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 /** JavaScript that stays JavaScript, and why. */
 export const ALLOW_JS: [RegExp, string][] = [
-  [/^studio\/vendor\/(?:editor|terminal|anthropic)\.js$/, "vendored bundles built by scripts/vendor"],
+  [/^studio\/vendor\/(?:terminal|anthropic)\.js$/, "vendored bundles built by scripts/vendor"],
   [/^studio\/vendor\/cresslet-container\//, "cresslet-container's dist, vendored by npm run vendor"],
   [/^studio\/vendor\/cresslet-sdk\.js$/, "the cresslet SDK, vendored from cresslet-cli by npm run vendor:sdk"],
   [/^tests\/fixtures\/sdk-contract\.js$/, "the SDK's shared contract cases, vendored from cresslet-cli by npm run vendor:sdk"],

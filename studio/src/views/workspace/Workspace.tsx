@@ -25,6 +25,7 @@ import { Builder, type BuilderHandle } from "./Builder.tsx";
 import { type Command, CommandPalette, type PaletteHandle } from "./CommandPalette.tsx";
 import { DatabaseView, type RunSql } from "./DatabaseView.tsx";
 import { DeployDialog, type DeployDialogHandle } from "./DeployDialog.tsx";
+import { FileTree, type TreeOps } from "./FileTree.tsx";
 import { GitDialog, type GitDialogHandle } from "./GitDialog.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
 import { StackPanel } from "./StackPanel.tsx";
@@ -622,6 +623,15 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
     addEventListener("keydown", on, true); // before the editor and terminal take it
     return () => removeEventListener("keydown", on, true);
   }, []);
+  // The file explorer's actions, on the running workspace (none until it's booted).
+  const treeOps: TreeOps = {
+    open: (p) => void engine.current?.openFile(p),
+    newFile: async (p) => engine.current?.newFile(p),
+    newFolder: async (p) => engine.current?.newFolder(p),
+    rename: async (from, to) => engine.current?.rename(from, to),
+    remove: async (p) => engine.current?.remove(p),
+    upload: async (files) => engine.current?.upload(files),
+  };
   const commands = (): Command[] => {
     const list: Command[] = [];
     const add = (id: string, group: string, icon: string, label: string, run: () => void, keys?: string) => list.push({ id, group, icon, label, run, keys });
@@ -919,17 +929,7 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
             }} />
         ) : null}
         <section className="pane files" id="files-pane" aria-labelledby="files-title" hidden={shown !== "code" && shown !== "split"}>
-          <div className="pane-head">
-            <h2 id="files-title" className="pane-title">Files</h2>
-            <button className="icon-btn" id="new-file" type="button" aria-label="New file" title="New file" onClick={() => {
-              const path = prompt("New file path (e.g. src/components/Button.tsx)")?.trim().replace(/^\/+/, "");
-              if (!path || path.split("/").includes("..")) return;
-              void engine.current?.newFile(path);
-            }}>
-              <Icon name="plus" />
-            </button>
-          </div>
-          <Tree items={tree} current={openFile} open={(p) => void engine.current?.openFile(p)} />
+          <FileTree projectId={project.id} items={tree} current={openFile} ops={treeOps} />
         </section>
         <section className="pane editor-pane" id="editor-pane" aria-labelledby="editor-title" hidden={shown !== "code" && shown !== "split"}>
           <div className="pane-head">
@@ -938,7 +938,7 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
             <span id="open-file" className="mono crumb">{openFile ?? "No file open"}</span>
           </div>
           <div id="editor" className="editor" ref={editorEl} />
-          <p className="pane-foot" id="editor-help">Tab indents. Press <kbd>Esc</kbd> then <kbd>Tab</kbd> to leave the editor.</p>
+          <p className="pane-foot" id="editor-help">Tab indents. Press <kbd>Esc</kbd> then <kbd>Tab</kbd> to leave the editor. <kbd>F1</kbd> lists the editor's commands.</p>
         </section>
         <section className="pane preview-pane" id="preview-pane" aria-labelledby="preview-title" hidden={shown !== "preview" && shown !== "split"}>
           <div className="pane-head preview-head">
@@ -1014,7 +1014,7 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
   );
 }
 
-/** Folders are labels, files are buttons named by their full path (the indent alone shows nesting). */
+/** The read-only list (a project open in another tab). Folders are labels, files are buttons named by their full path (the indent alone shows nesting). */
 function Tree({ items, current, open }: { items: TreeItem[]; current: string | null; open: (path: string) => void }) {
   return (
     <nav id="tree" className="tree" aria-labelledby="files-title">

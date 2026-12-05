@@ -2,8 +2,8 @@ import { build } from "esbuild";
 import { copyFileSync, mkdirSync } from "node:fs";
 const out = new URL("../../studio/vendor/", import.meta.url).pathname;
 mkdirSync(out, { recursive: true });
-// `node build.ts anthropic` rebuilds just that one (studio/vendor/editor.js carries hand patches: see its first line).
-const names = process.argv.slice(2).length ? process.argv.slice(2) : ["editor", "terminal", "anthropic"];
+// `node build.ts anthropic` rebuilds just that one. (The editor, Monaco, is a devDependency the studio's build bundles.)
+const names = process.argv.slice(2).length ? process.argv.slice(2) : ["terminal", "anthropic"];
 for (const name of names) {
   await build({ entryPoints: [`${name}.ts`], bundle: true, format: "esm", minify: true, outfile: `${out}${name}.js`, legalComments: "eof" });
 }

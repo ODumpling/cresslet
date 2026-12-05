@@ -95,8 +95,10 @@ export default defineConfig(async ({ command }) => {
     // Start prerenders the shell through a preview server it fetches by its URL: an address, not `localhost`, which
     // some hosts (Docker) resolve to ::1 for one and 127.0.0.1 for the other.
     preview: { host: "127.0.0.1" },
+    // Monaco's workers (studio/src/views/workspace/monaco.ts) load their language data with dynamic imports.
+    worker: { format: "es" as const },
     build: {
-      chunkSizeWarningLimit: 4096, // the editor and terminal bundles
+      chunkSizeWarningLimit: 8192, // the editor (Monaco and its TypeScript worker) and terminal bundles
       rolldownOptions: { external: [containerUrl] },
     },
   };

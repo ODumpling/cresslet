@@ -151,7 +151,7 @@ try {
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /Code/ }).first().click().catch(() => {});
   await page.locator('#tree button[data-path="src/routes/about.tsx"]').click();
-  await page.locator(".cm-content").click();
+  await page.locator("#editor .view-lines").click();
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.insertText(`import { createFileRoute } from "@tanstack/react-router";\nexport const Route = createFileRoute("/about")({ component: () => <main><h1>About, edited</h1></main> });\n`);
   await page.getByRole("button", { name: /Preview/ }).first().click().catch(() => {});

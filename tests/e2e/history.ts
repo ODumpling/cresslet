@@ -94,14 +94,14 @@ try {
   // A hand edit (the editor), then Discard changes.
   await page.locator("#view-code").click();
   await page.locator('#tree [data-path="src/App.tsx"]').click();
-  await page.locator(".cm-content").click();
+  await page.locator("#editor .view-lines").click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("\n// hand edit\n");
   await page.locator("#history-discard:not([disabled])").waitFor({ timeout: 10000 });
   await page.locator("#history-discard").click();
   await page.locator("#history-list .history-title", { hasText: "Discarded changes" }).waitFor({ timeout: 10000 });
   await page.waitForTimeout(500);
-  if ((await page.locator(".cm-content").innerText()).includes("hand edit")) fail("hand edit not discarded");
+  if ((await page.locator("#editor .view-lines").innerText()).replace(/\u00a0/g, " ").includes("hand edit")) fail("hand edit not discarded");
   if (!(await page.locator("#history-discard").isDisabled())) fail("Discard still enabled");
   console.log("discarded:", JSON.stringify(await titles()));
   await page.screenshot({ path: `${out}/history-discard.png` });

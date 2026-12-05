@@ -3,7 +3,7 @@
 // another), so no container workers, relay frame or processes outlive the view. The view's state around them (the
 // file tree, the open file, the preview, the status) goes back to React through `Callbacks`.
 import { Container } from "../../../vendor/cresslet-container/cresslet-container.js";
-import { basicSetup, Compartment, css, EditorState, EditorView, html, indentWithTab, javascript, json, keymap, oneDark } from "../../../vendor/editor.js";
+import { applyTheme, fileUri, isCode, languageFor, monaco, setCompilerOptions, setTypeLibs } from "./monaco.ts";
 import { FitAddon, Terminal } from "../../../vendor/terminal.js";
 import { fromTree, ignored, migrateDeployKeys, projects, toTree, type Deploy, type StoredProject } from "../../../store.ts";
 import { createCresslet, localOnly, mergeDotenv, privateDotenvLines, projectSources, sourceDigest, type CressletConfig } from "../../../cresslet-plugin.ts";
@@ -58,13 +58,10 @@ const ANSI = {
     brightBlack: "#63636e", brightRed: "#a61f1f", brightGreen: "#0b6343", brightYellow: "#754a00", brightBlue: "#1e40af", brightMagenta: "#7e22ce", brightCyan: "#155e75", brightWhite: "#18181b",
   },
 };
-const langFor = (p: string) =>
-  /\.(ts|tsx)$/.test(p) ? javascript({ typescript: true, jsx: p.endsWith("x") })
-  : /\.(js|jsx|mjs)$/.test(p) ? javascript({ jsx: true })
-  : p.endsWith(".html") ? html()
-  : p.endsWith(".css") ? css()
-  : p.endsWith(".json") ? json()
-  : [];
+/** Files the editor keeps as models (for the TypeScript service) up to this size. */
+const MODEL_MAX = 512 * 1024;
+/** Type declarations loaded from node_modules, at most (bytes). */
+const TYPES_MAX = 48 * 1024 * 1024;
 
 export class Engine {
   c: Container | null = null;
@@ -78,10 +75,13 @@ export class Engine {
   private fit = new FitAddon();
   private termOpen = false;
   private termResize: ResizeObserver | null = null;
-  private view: EditorView;
-  private lang = new Compartment();
-  private theme = new Compartment();
+  private editor: monaco.editor.IStandaloneCodeEditor;
+  /** The project's files as Monaco models (the open one, and the code files the TypeScript service resolves). */
+  private models = new Map<string, monaco.editor.ITextModel>();
+  /** Writing a file's contents into its model (opened, or changed outside the editor): not an edit to save. */
   private suppress = false;
+  private typesTimer: ReturnType<typeof setTimeout> | undefined;
+  private typesRun = 0;
   private scheme = matchMedia("(prefers-color-scheme: dark)");
   /** The workspace's theme sets the scheme (light or dark); null follows the system's. */
   private forceDark: boolean | null = null;
@@ -158,29 +158,53 @@ export class Engine {
       void this.input?.write(d);
     });
 
-    this.view = new EditorView({
-      parent: editorEl,
-      state: EditorState.create({
-        doc: "",
-        extensions: [
-          basicSetup,
-          keymap.of([indentWithTab]),
-          this.theme.of(this.dark ? oneDark : []),
-          EditorView.contentAttributes.of({ "aria-label": "Code", "aria-describedby": "editor-help" }),
-          this.lang.of([]),
-          EditorView.updateListener.of((u) => {
-            if (!u.docChanged || this.suppress || !this.current || !this.c) return;
-            this.hand.set(this.current, Date.now() + 1500);
-            void this.c.fs.writeFile(`${this.c.workdir}/${this.current}`, u.state.doc.toString());
-            this.save();
-            this.changed();
-          }),
-        ],
-      }),
+    applyTheme(this.dark);
+    this.editor = monaco.editor.create(editorEl, {
+      model: null,
+      automaticLayout: true,
+      ariaLabel: "Code",
+      editContext: false, // a textarea: screen readers and aria-describedby
+      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"),
+      fontSize: 13,
+      lineHeight: 1.6,
+      minimap: { enabled: true },
+      scrollBeyondLastLine: false,
+      fixedOverflowWidgets: true,
+      tabSize: 2,
+      bracketPairColorization: { enabled: true },
+      guides: { bracketPairs: "active", indentation: true },
+      stickyScroll: { enabled: true },
+      formatOnPaste: true,
+      inlayHints: { enabled: "offUnlessPressed" },
     });
+    this.editor.getDomNode()?.querySelector("textarea")?.setAttribute("aria-describedby", "editor-help");
+    // Tab indents; Esc then Tab (or Shift+Tab) leaves the editor: the Tab never reaches Monaco, the browser moves focus.
+    let edEscaped = false;
+    const edKeys = (e: KeyboardEvent) => {
+      if (e.key === "Tab" && edEscaped) e.stopPropagation();
+      edEscaped = e.key === "Escape";
+    };
+    editorEl.addEventListener("keydown", edKeys, true);
+    this.cleanups.push(() => editorEl.removeEventListener("keydown", edKeys, true));
+    // Go to definition (and references) in another file opens it here, at the place.
+    const opener = monaco.editor.registerEditorOpener({
+      openCodeEditor: (_source, resource, selection) => {
+        const path = this.pathOf(resource);
+        if (path === null) return false;
+        void this.openFile(path).then(() => {
+          if (this.current !== path || !selection) return;
+          const range = "endLineNumber" in selection ? selection : { startLineNumber: selection.lineNumber, startColumn: selection.column, endLineNumber: selection.lineNumber, endColumn: selection.column };
+          this.editor.setSelection(range);
+          this.editor.revealRangeInCenterIfOutsideViewport(range);
+          this.editor.focus();
+        });
+        return true;
+      },
+    });
+    this.cleanups.push(() => opener.dispose());
     // Colors follow the light/dark preference; CSS tokens are the source of truth.
     const onScheme = this.onScheme = () => {
-      this.view.dispatch({ effects: this.theme.reconfigure(this.dark ? oneDark : []) });
+      applyTheme(this.dark);
       this.term.options.theme = this.termTheme();
     };
     this.scheme.addEventListener("change", onScheme);
@@ -217,7 +241,7 @@ export class Engine {
   }
   /** The editor was shown: it measures itself. */
   measureEditor() {
-    this.view.requestMeasure();
+    this.editor.layout();
   }
 
   async boot() {
@@ -350,6 +374,7 @@ export class Engine {
       this.previewPort = port;
       cb.status("Running", "ready");
       cb.previewReady(url);
+      this.loadTypesSoon(); // the dependencies are installed
     });
     c.on("error", (e) => this.term.writeln(`\x1b[31m${e?.message ?? e}\x1b[0m`));
 
@@ -419,7 +444,140 @@ export class Engine {
   async renderTree() {
     if (!this.c) return;
     const items = await this.listFiles().catch(() => []);
-    if (!this.disposed) this.cb.tree(items);
+    if (this.disposed) return;
+    this.cb.tree(items);
+    void this.syncModels(items);
+  }
+
+  /** The project file a model URI is (null: not one of its files, e.g. a type declaration in node_modules). */
+  private pathOf(uri: monaco.Uri): string | null {
+    for (const [path, m] of this.models) if (m.uri.toString() === uri.toString()) return path;
+    return uri.scheme === "file" && !uri.path.startsWith("/node_modules/") ? uri.path.slice(1) : null;
+  }
+
+  /** A file's model, made if needed (its edits are written to the file), holding `text`. */
+  private model(path: string, text: string) {
+    const had = this.models.get(path);
+    if (had && !had.isDisposed()) {
+      this.setText(had, text);
+      return had;
+    }
+    const m = monaco.editor.getModel(fileUri(path)) ?? monaco.editor.createModel(text, languageFor(path), fileUri(path));
+    this.setText(m, text);
+    // Edits in any file (typed, or a rename or quick fix that changed several) go to the container and are saved.
+    m.onDidChangeContent(() => {
+      const c = this.c;
+      if (this.suppress || !c || this.models.get(path) !== m) return;
+      this.hand.set(path, Date.now() + 1500);
+      void c.fs.writeFile(`${c.workdir}/${path}`, m.getValue());
+      this.save();
+      this.changed();
+    });
+    this.models.set(path, m);
+    return m;
+  }
+  /** The file's contents into its model, as one undoable edit (a command's, or the AI builder's), not saved again. */
+  private setText(m: monaco.editor.ITextModel, text: string) {
+    if (m.getValue() === text || m.getValue() === text.replace(/\r\n/g, m.getEOL())) return;
+    this.suppress = true;
+    try {
+      m.pushEditOperations([], [{ range: m.getFullModelRange(), text }], () => null);
+    } finally {
+      this.suppress = false;
+    }
+  }
+  private dropModel(path: string) {
+    this.models.get(path)?.dispose();
+    this.models.delete(path);
+    this.viewStates.delete(path);
+  }
+  /** Each file's cursor, selection and scroll, kept while another one is open. */
+  private viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
+  private syncRun = 0;
+  private pkgJson: string | null = null;
+
+  /**
+   * The code files as models, as they are now (a command, the AI builder, a pull), so imports between them resolve and
+   * renames reach them; gone files' models dropped. The project's tsconfig.json sets the compiler options, and a
+   * package.json change loads type declarations again.
+   */
+  private async syncModels(items: TreeItem[]) {
+    const c = this.c;
+    if (!c) return;
+    const run = ++this.syncRun;
+    const files = items.filter((f) => !f.dir && isCode(f.path)).map((f) => f.path);
+    const read = (p: string) => c.fs.readFile(`${c.workdir}/${p}`, "utf8").catch(() => null);
+    const texts = await Promise.all(files.map(read));
+    const tsconfig = files.includes("tsconfig.json") ? texts[files.indexOf("tsconfig.json")] : null;
+    if (run !== this.syncRun || this.disposed) return;
+    const keep = new Set<string>();
+    files.forEach((p, i) => {
+      const text = texts[i];
+      if (text === null || text.length > MODEL_MAX) return;
+      keep.add(p);
+      this.model(p, text);
+    });
+    for (const p of [...this.models.keys()]) if (!keep.has(p) && p !== this.current) this.dropModel(p);
+    setCompilerOptions(tsconfig);
+    const pkg = files.includes("package.json") ? texts[files.indexOf("package.json")] : null;
+    if (this.pkgJson !== null && pkg !== this.pkgJson) this.loadTypesSoon(3000);
+    this.pkgJson = pkg;
+  }
+
+  /** Type declarations from node_modules again, shortly (dependencies were just installed or changed). */
+  loadTypesSoon(ms = 500) {
+    clearTimeout(this.typesTimer);
+    this.typesTimer = setTimeout(() => void this.loadTypes(), ms);
+  }
+  /**
+   * The dependencies' type declarations (their .d.ts files and package.json, and their own dependencies', or the
+   * @types package of one that has none) for the TypeScript service: imports of packages resolve, with their types.
+   */
+  private async loadTypes() {
+    const c = this.c;
+    if (!c || this.disposed) return;
+    const run = ++this.typesRun;
+    const nm = `${c.workdir}/node_modules`;
+    const readJson = async (p: string): Promise<Record<string, any> | null> => {
+      try {
+        return JSON.parse(await c.fs.readFile(p, "utf8"));
+      } catch {
+        return null;
+      }
+    };
+    const pkg = (await readJson(`${c.workdir}/package.json`)) ?? {};
+    const queue = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
+    for (const t of await c.fs.readdir(`${nm}/@types`).catch((): string[] => [])) queue.push(`@types/${t}`);
+    const seen = new Set(["typescript"]); // its own lib files: the service has them
+    const libs: { path: string; content: string }[] = [];
+    let bytes = 0;
+    const walk = async (dir: string, rel: string): Promise<void> => {
+      for (const e of await c.fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        if (bytes > TYPES_MAX) return;
+        if (e.isDirectory()) {
+          if (e.name !== "node_modules" && !e.name.startsWith(".")) await walk(`${dir}/${e.name}`, `${rel}/${e.name}`);
+        } else if (/\.d\.[mc]?ts$/.test(e.name)) {
+          const content = await c.fs.readFile(`${dir}/${e.name}`, "utf8").catch(() => null);
+          if (content === null) continue;
+          bytes += content.length;
+          libs.push({ path: `${rel}/${e.name}`, content });
+        }
+      }
+    };
+    while (queue.length && bytes <= TYPES_MAX) {
+      const name = queue.shift()!;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const meta = await readJson(`${nm}/${name}/package.json`);
+      if (!meta) continue;
+      libs.push({ path: `node_modules/${name}/package.json`, content: JSON.stringify(meta) });
+      const before = libs.length;
+      await walk(`${nm}/${name}`, `node_modules/${name}`);
+      if (libs.length > before) queue.push(...Object.keys(meta.dependencies ?? {}), ...Object.keys(meta.peerDependencies ?? {}));
+      else if (!name.startsWith("@types/")) queue.push(`@types/${name.replace(/^@([^/]+)\//, "$1__")}`);
+    }
+    if (run !== this.typesRun || this.disposed) return;
+    setTypeLibs(libs);
   }
 
   async openFile(path: string) {
@@ -430,22 +588,25 @@ export class Engine {
       text = await c.fs.readFile(`${c.workdir}/${path}`, "utf8");
     } catch {
       if (path === this.current) {
-        // The open file is gone (deleted from the terminal or by the AI builder): don't let typing recreate it.
+        // The open file is gone (deleted from the terminal or by the AI builder): no model, so typing can't recreate it.
         this.current = null;
-        this.suppress = true;
-        this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: "" }, effects: this.lang.reconfigure([]) });
-        this.suppress = false;
-        this.view.contentDOM.setAttribute("aria-label", "Code");
+        this.editor.setModel(null);
+        this.editor.updateOptions({ ariaLabel: "Code" });
         this.cb.openFile(null);
       }
+      this.dropModel(path);
       return;
     }
     if (this.disposed) return;
+    const m = this.model(path, text);
+    if (this.editor.getModel() !== m) {
+      if (this.current) this.viewStates.set(this.current, this.editor.saveViewState());
+      this.editor.setModel(m);
+      const state = this.viewStates.get(path);
+      if (state) this.editor.restoreViewState(state);
+    }
     this.current = path;
-    this.suppress = true;
-    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, effects: this.lang.reconfigure(langFor(path)) });
-    this.suppress = false;
-    this.view.contentDOM.setAttribute("aria-label", `Code: ${path}`);
+    this.editor.updateOptions({ ariaLabel: `Code: ${path}` });
     this.cb.openFile(path);
   }
 
@@ -459,10 +620,75 @@ export class Engine {
   async newFile(path: string) {
     const c = this.c;
     if (!c) return;
+    this.checkPath(path);
+    if (await c.fs.exists(`${c.workdir}/${path}`)) throw new Error(`${path} already exists`);
     await c.fs.writeFile(`${c.workdir}/${path}`, "");
     this.save();
     await this.renderTree();
     await this.openFile(path);
+  }
+
+  /** A path the file explorer may write: inside the project, not where installs and builds go. */
+  private checkPath(path: string) {
+    if (!path || path.startsWith("/") || path.split("/").some((s) => !s || s === "." || s === "..")) throw new Error(`${path || "(empty)"} isn't a path in the project`);
+    if (ignored(path)) throw new Error(`${path} is in a folder the project doesn't keep (node_modules, dist, .cresslet)`);
+  }
+
+  /** A folder (shown until reloaded only while empty: the project keeps files, not folders). */
+  async newFolder(path: string) {
+    const c = this.c;
+    if (!c) return;
+    this.checkPath(path);
+    if (await c.fs.exists(`${c.workdir}/${path}`)) throw new Error(`${path} already exists`);
+    await c.fs.mkdir(`${c.workdir}/${path}`, { recursive: true });
+    await this.renderTree();
+  }
+
+  /** Renames or moves a file or folder; the open file follows it. */
+  async rename(from: string, to: string) {
+    const c = this.c;
+    if (!c) return;
+    this.checkPath(from);
+    this.checkPath(to);
+    if (to.startsWith(`${from}/`)) throw new Error(`can't move ${from} into itself`);
+    if (await c.fs.exists(`${c.workdir}/${to}`)) throw new Error(`${to} already exists`);
+    const i = to.lastIndexOf("/");
+    if (i > 0) await c.fs.mkdir(`${c.workdir}/${to.slice(0, i)}`, { recursive: true });
+    await c.fs.rename(`${c.workdir}/${from}`, `${c.workdir}/${to}`);
+    const open = this.current;
+    const moved = open && (open === from || open.startsWith(`${from}/`)) ? to + open.slice(from.length) : null;
+    for (const p of [...this.models.keys()]) if (p === from || p.startsWith(`${from}/`)) this.dropModel(p);
+    this.save();
+    await this.renderTree();
+    if (moved) await this.openFile(moved);
+  }
+
+  /** Deletes a file or folder (and everything in it). */
+  async remove(path: string) {
+    const c = this.c;
+    if (!c) return;
+    this.checkPath(path);
+    await c.fs.rm(`${c.workdir}/${path}`, { recursive: true });
+    this.save();
+    await this.renderTree();
+    const open = this.current;
+    if (open && (open === path || open.startsWith(`${path}/`))) await this.openFile(open); // gone: the editor clears
+  }
+
+  /** Writes files dropped or picked from the computer (replacing any at the same path); opens the only one. */
+  async upload(files: { path: string; data: Uint8Array }[]) {
+    const c = this.c;
+    if (!c) throw new Error("the runtime isn't running");
+    for (const f of files) this.checkPath(f.path);
+    for (const f of files) {
+      const i = f.path.lastIndexOf("/");
+      if (i > 0) await c.fs.mkdir(`${c.workdir}/${f.path.slice(0, i)}`, { recursive: true });
+      await c.fs.writeFile(`${c.workdir}/${f.path}`, f.data);
+    }
+    this.save();
+    await this.renderTree();
+    if (files.length === 1 && isCode(files[0].path)) await this.openFile(files[0].path);
+    else if (this.current && files.some((f) => f.path === this.current)) await this.openFile(this.current);
   }
 
   /** The project's source as it would be committed (no local secrets). */
@@ -550,6 +776,7 @@ export class Engine {
       await p.input.close().catch(() => {});
       this.installFailed = await p.exit !== 0; // tried again on the next pull, even if nothing changes then
       if (await lock() !== before) this.changed();
+      this.loadTypesSoon();
       if (this.installFailed) throw Object.assign(new Error("npm install failed (see the terminal)"), { filesWritten: true });
     }
   }
@@ -572,13 +799,17 @@ export class Engine {
     const pending = this.saveTimer !== undefined || this.dirty ? this.saveNow() : this.saving;
     this.disposed = true;
     clearTimeout(this.treeTimer);
+    clearTimeout(this.typesTimer);
     for (const f of this.cleanups.splice(0)) {
       try {
         f();
       } catch { /* already gone */ }
     }
     this.termResize?.disconnect();
-    this.view.destroy();
+    this.editor.dispose();
+    for (const m of this.models.values()) m.dispose();
+    this.models.clear();
+    setTypeLibs([]);
     this.term.dispose();
     void this.input?.close().catch(() => {});
     const c = this.c;
