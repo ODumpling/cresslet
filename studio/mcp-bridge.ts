@@ -29,7 +29,7 @@ export const BRIDGE_TOOLS: BridgeToolSchema[] = [
   })),
   {
     name: "commit_change",
-    description: "End a turn and record the workspace's changes as a stack change (when linked to GitHub) or a local turn boundary. Does not run automatically; call it when a logical change is complete.",
+    description: "End a turn and record the workspace's changes: a stack change when linked to GitHub, otherwise a local checkpoint the user can restore. Does not run automatically; call it when a logical change is complete.",
     inputSchema: {
       type: "object",
       properties: {

@@ -20,7 +20,7 @@ The same tools as the Studio's built-in AI builder, acting on the open project:
 | `write_file`, `edit_file`, `delete_file` | change them (paths are project-relative; local secrets such as `.env*`, `.envrc` and `.dev.vars` are off limits) |
 | `run_command` | run a command in the in-browser shell: `npm`, `node`, `cresslet build`, and the like (stopped after 120 s) |
 | `read_dev_log` | read the dev server's output (build errors, server logs) |
-| `commit_change(title)` | end a turn: on an app linked to GitHub, commits the changes as a [stack change](architecture.md#stacked-changes) |
+| `commit_change(title)` | end a turn: on an app linked to GitHub, commits the changes as a [stack change](architecture.md#stacked-changes); otherwise saves a [checkpoint](architecture.md#local-history) the user can restore |
 
 A remembered agent also gets three tools for choosing the project:
 
