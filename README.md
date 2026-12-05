@@ -28,7 +28,7 @@ npx cresslet deploy                      # → http://<name>.localhost:8787
 npx cresslet logs -f
 ```
 
-Browser: open http://localhost:8787 → pick a template → the **AI builder** chat opens beside the live preview: ask Claude for a change, or switch to **Code** to edit it yourself (**Database**: the preview's tables, and SQL on them). `npm install`, the dev server and the preview all run in-browser on cresslet-container → **Deploy**. Claude runs on the account's AI credits when the server has an Anthropic key (`CRESSLET_ANTHROPIC_API_KEY`, metered per token: [docs/api.md#ai-credits](docs/api.md#ai-credits)), or on your own Anthropic API key, called straight from the browser ([docs/architecture.md#ai-builder](docs/architecture.md#ai-builder)).
+Browser: open http://localhost:8787 → pick a template → the **AI builder** chat opens beside the live preview: ask Claude for a change (attach images, PDFs or text files as source material), or switch to **Code** to edit it yourself (**Database**: the preview's tables, and SQL on them). `npm install`, the dev server and the preview all run in-browser on cresslet-container → **Deploy**. Claude runs on the account's AI credits when the server has an Anthropic key (`CRESSLET_ANTHROPIC_API_KEY`, metered per token: [docs/api.md#ai-credits](docs/api.md#ai-credits)), or on your own Anthropic API key, called straight from the browser ([docs/architecture.md#ai-builder](docs/architecture.md#ai-builder)).
 
 Apps: each deployed app gets a dashboard in the studio: metrics, logs, rollback (last 5 deploys), database explorer, secrets, crons, domains and egress. Apps belong to an account; organizations share apps between members.
 

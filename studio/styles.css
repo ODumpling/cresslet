@@ -767,6 +767,19 @@ button.statusline-item:hover { color: var(--text); }
 .builder-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .builder-actions p { flex: 1; min-width: 6rem; }
 .builder-actions .btn.primary { border-radius: 9px; }
+.composer[data-drop] { border-color: var(--accent-text); background: var(--accent-soft); }
+.attachments { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.msg-files { margin: -2px 0 8px; }
+.file-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 2px 8px; border-radius: 8px;
+  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text-2); font-size: 12.5px;
+}
+.file-chip:has(.chip-x) { padding-right: 2px; }
+.file-chip > .icon { width: 13px; height: 13px; flex: none; }
+.file-name { min-width: 0; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-x { width: 22px; height: 22px; padding: 0; border-radius: 6px; }
+.chip-x .icon { width: 12px; height: 12px; }
+#builder-attach { width: 26px; height: 26px; margin: 0 -4px; } /* the icon lines up with the text above; Send keeps to one row */
 .hint-more { display: none; }
 
 /* ------------------------------------------------------------------ admin */

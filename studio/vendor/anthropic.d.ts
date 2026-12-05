@@ -7,7 +7,16 @@ export interface ToolUseBlock { type: "tool_use"; id: string; name: string; inpu
 export type ContentBlock = TextBlock | ThinkingBlock | RedactedThinkingBlock | ToolUseBlock;
 
 export interface ToolResultBlockParam { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
-export type ContentBlockParam = ContentBlock | ToolResultBlockParam;
+export interface ImageBlockParam {
+  type: "image";
+  source: { type: "base64"; media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; data: string };
+}
+export interface DocumentBlockParam {
+  type: "document";
+  source: { type: "base64"; media_type: "application/pdf"; data: string } | { type: "text"; media_type: "text/plain"; data: string };
+  title?: string;
+}
+export type ContentBlockParam = ContentBlock | ToolResultBlockParam | ImageBlockParam | DocumentBlockParam;
 export interface MessageParam { role: "user" | "assistant"; content: string | ContentBlockParam[] }
 
 export type StopReason =

@@ -82,6 +82,89 @@ const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[
 export const plain = (s: string) => s.replace(ANSI, "");
 const tail = (s: string, n = MAX_OUTPUT) => (s.length > n ? `[… ${s.length - n} earlier characters not shown]\n${s.slice(-n)}` : s);
 
+// Files the user attaches to a message: source material Claude reads with it (a spec, a screenshot, a CSV), sent as
+// content blocks with the message, not written to the project. They stay in the history, so every later request in
+// the chat carries them: the whole chat's attachments are capped under the Messages API's 32 MB request limit.
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+type ImageType = (typeof IMAGE_TYPES)[number];
+export const MAX_IMAGE_BYTES = 3_750_000; // 5 MB once base64 encoded: the API's limit for one image
+export const MAX_PDF_BYTES = 20_000_000;
+export const MAX_TEXT_CHARS = MAX_READ;
+/** Characters of attachment data (base64 or text) in one chat. */
+export const MAX_ATTACHED = 24_000_000;
+export const MAX_FILES = 20; // in one message
+
+export type Attachment =
+  | { name: string; kind: "image"; mediaType: ImageType; data: string }
+  | { name: string; kind: "pdf"; data: string }
+  | { name: string; kind: "text"; data: string };
+
+/** Re-encodes an image the API won't take (too big, or a type such as HEIC) as a smaller supported one; null if it can't. */
+export type ShrinkImage = (file: File) => Promise<{ mediaType: string; bytes: Uint8Array } | null>;
+
+const mb = (n: number) => `${Math.round(n / 100_000) / 10} MB`;
+function base64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** A file as an attachment: an image, a PDF or a UTF-8 text file. Throws, saying why, for anything else. */
+export async function readAttachment(file: File, shrink?: ShrinkImage): Promise<Attachment> {
+  const name = file.name.replace(/[\r\n]/g, " ").slice(0, 200) || "file";
+  const type = file.type.toLowerCase();
+  const isPdf = type === "application/pdf" || (!type && /\.pdf$/i.test(name));
+  if (isPdf) {
+    if (file.size > MAX_PDF_BYTES) throw new Error(`${name} is ${mb(file.size)}; PDFs can be up to ${mb(MAX_PDF_BYTES)}`);
+    return { name, kind: "pdf", data: base64(new Uint8Array(await file.arrayBuffer())) };
+  }
+  if (type.startsWith("image/") && type !== "image/svg+xml") {
+    if ((IMAGE_TYPES as readonly string[]).includes(type) && file.size <= MAX_IMAGE_BYTES) {
+      return { name, kind: "image", mediaType: type as ImageType, data: base64(new Uint8Array(await file.arrayBuffer())) };
+    }
+    const small = await shrink?.(file).catch(() => null);
+    if (small && (IMAGE_TYPES as readonly string[]).includes(small.mediaType) && small.bytes.length <= MAX_IMAGE_BYTES) {
+      return { name, kind: "image", mediaType: small.mediaType as ImageType, data: base64(small.bytes) };
+    }
+    throw new Error((IMAGE_TYPES as readonly string[]).includes(type)
+      ? `${name} is ${mb(file.size)}; images can be up to ${mb(MAX_IMAGE_BYTES)}`
+      : `${name}: images can be PNG, JPEG, GIF or WebP`);
+  }
+  // Anything else is read as text: code, Markdown, CSV, JSON, SVG… (a binary file isn't valid UTF-8, or has NULs).
+  if (file.size > MAX_TEXT_CHARS * 4) throw new Error(`${name} is ${mb(file.size)}; text files can be up to ${MAX_TEXT_CHARS.toLocaleString("en")} characters`);
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  } catch {
+    text = "\u0000";
+  }
+  if (text.includes("\u0000")) throw new Error(`${name} isn't an image, a PDF or a text file (save a document as PDF, a spreadsheet as CSV)`);
+  if (text.length > MAX_TEXT_CHARS) throw new Error(`${name} is ${text.length.toLocaleString("en")} characters; text files can be up to ${MAX_TEXT_CHARS.toLocaleString("en")}`);
+  if (!text.trim()) throw new Error(`${name} is empty`);
+  return { name, kind: "text", data: text };
+}
+
+/** The attachments as the message's content blocks, then a note naming them. */
+export function attachmentBlocks(files: readonly Attachment[]): ContentBlockParam[] {
+  if (!files.length) return [];
+  const blocks: ContentBlockParam[] = files.map((f) => f.kind === "image"
+    ? { type: "image", source: { type: "base64", media_type: f.mediaType, data: f.data } }
+    : { type: "document", title: f.name, source: f.kind === "pdf" ? { type: "base64", media_type: "application/pdf", data: f.data } : { type: "text", media_type: "text/plain", data: f.data } });
+  const names = files.map((f) => f.name).join(", ");
+  blocks.push({ type: "text", text: `[The user attached ${files.length === 1 ? "this file" : "these files"} to their message: ${names}. They're source material for the request, shown above; they aren't in the project's files. To use one's content in the app, write it into a project file.]` });
+  return blocks;
+}
+
+/** Characters of attachment data in a history (what MAX_ATTACHED caps). */
+export function attachedSize(messages: readonly MessageParam[]): number {
+  let n = 0;
+  for (const m of messages) {
+    if (typeof m.content === "string") continue;
+    for (const b of m.content) if (b.type === "image" || b.type === "document") n += b.source.data.length;
+  }
+  return n;
+}
+
 /**
  * The tools, over a cresslet-container (`c.fs`, `c.spawn`, `c.workdir`).
  * `devLog()`: the studio terminal's output so far; `onChange(path)`: after a file was written or deleted.
@@ -369,15 +452,21 @@ export function createAgent({ client, tools, on = () => {}, model = MODEL, error
     model_context_window_exceeded: "The conversation is too long for Claude (start a new chat)",
   };
 
-  async function send(text: string) {
+  /** `files`: attachments sent with the message (readAttachment); with them, `text` may be empty. */
+  async function send(text: string, files: readonly Attachment[] = []) {
     if (ctl) throw new Error("already working");
+    const size = files.reduce((n, f) => n + f.data.length, 0);
+    if (size && attachedSize(messages) + size > MAX_ATTACHED) {
+      on({ type: "notice", text: `Not sent: this chat's attached files would pass ${mb(MAX_ATTACHED)}, more than one request to Claude can carry. Start a new chat to attach them.`, error: true });
+      return;
+    }
     ctl = new AbortController();
     const { signal } = ctl;
     const pending = unanswered();
     const start = messages.length;
     const note = context();
-    const said: ContentBlockParam[] = note ? [{ type: "text", text: note }, { type: "text", text }] : [{ type: "text", text }];
-    messages.push({ role: "user", content: pending.length || note ? [...pending, ...said] : text });
+    const said: ContentBlockParam[] = [...(note ? [{ type: "text" as const, text: note }] : []), ...attachmentBlocks(files), ...(text.trim() ? [{ type: "text" as const, text }] : [])];
+    messages.push({ role: "user", content: pending.length || said.length > 1 ? [...pending, ...said] : text });
     try {
       const api = await client();
       for (;;) {
