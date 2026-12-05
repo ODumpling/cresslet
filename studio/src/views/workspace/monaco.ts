@@ -96,11 +96,14 @@ export const fileUri = (path: string) => monaco.Uri.file(`/${path}`);
 
 /** The studio's themes (on Monaco's own): its surface, gutter and widgets. Monaco has one theme per page. */
 export function applyTheme(dark: boolean) {
-  // The studio's CSS color tokens (Monaco wants hex).
+  // The studio's CSS color tokens as #rrggbb[aa]: Monaco's token theme throws on short hex, and the CSS minifier
+  // shortens #ffffff to #fff.
   const css = getComputedStyle(document.documentElement);
   const hex = (n: string, fallback: string) => {
     const v = css.getPropertyValue(n).trim();
-    return /^#[0-9a-f]{3,8}$/i.test(v) ? v : fallback;
+    if (/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) return v;
+    if (/^#[0-9a-f]{3,4}$/i.test(v)) return "#" + [...v.slice(1)].map((c) => c + c).join("");
+    return fallback;
   };
   const name = dark ? "cresslet-dark" : "cresslet-light";
   monaco.editor.defineTheme(name, {
