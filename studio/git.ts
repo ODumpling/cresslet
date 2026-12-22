@@ -729,11 +729,22 @@ export function createGitWorkspace(o: GitWorkspaceOptions) {
           return held("this workspace has changes not pushed yet");
         }
       }
-      const why = busy();
-      if (why) return held(why);
+      const busyNow = busy();
+      if (busyNow) return held(busyNow);
       const change = h.change;
-      // (`top`: refused unless it's still its stack's top with nothing set aside, so nothing is dropped by this.)
-      await pullNow(branch, h.sha, moved && change ? { before: async () => void await post("/stack/pull-in", { change: change.id, sha: h.sha, top: true }) } : {});
+      // Asked again once the files are in hand, before the stack's record or any file changes (the project closed, a
+      // deploy started, an edit meanwhile: held, nothing changed).
+      let why: string | null = null;
+      try {
+        await pullNow(branch, h.sha, { before: async () => {
+          if ((why = busy())) throw new Error(why);
+          // (`top`: refused unless it's still its stack's top with nothing set aside, so nothing is dropped by this.)
+          if (moved && change) await post("/stack/pull-in", { change: change.id, sha: h.sha, top: true });
+        } });
+      } catch (e) {
+        if (why) return held(why);
+        throw e;
+      }
       o.log?.(`pulled ${branch} @ ${h.sha.slice(0, 7)} (new on GitHub)`);
       return { status: "pulled", branch, sha: h.sha };
     }),

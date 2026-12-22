@@ -379,6 +379,7 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
     let live = true, checking = false;
     // Not while something else works on the workspace, or just after an edit (one being typed isn't written over).
     const busy = () => {
+      if (!live) return "the workspace is closed";
       const e = engine.current;
       if (builder.current?.busy() || busyNow.current.deploying || busyNow.current.stack || e?.cresslet?.deploying()) return "the workspace is busy";
       if (e && Date.now() - e.changedAt < 5_000) return "the workspace is being edited";

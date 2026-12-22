@@ -657,6 +657,12 @@ test("git: new commits on the workspace's branch are pulled in when nothing here
   const busy = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: null } });
   assert.deepEqual(await busy.git.pullLatest(() => "the workspace is busy"), { status: "held", branch: "feat/x", sha: d, reason: "the workspace is busy" });
   assert.deepEqual([paths(busy), busy.hydrated], [["/head?branch=feat%2Fx"], []]);
+  // …also once its files are in hand (closed, or a deploy started meanwhile): no pull-in recorded, nothing loaded.
+  let asked = 0;
+  const late = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: { id: "chg_1", sha: "a".repeat(40), top: true, setAside: false, aside: 0 } } });
+  const r2 = await late.git.pullLatest(() => (asked++ ? "the workspace is closed" : null));
+  assert.deepEqual([r2.status, r2.reason], ["held", "the workspace is closed"]);
+  assert.deepEqual([paths(late), late.hydrated, late.state.headSha], [["/head?branch=feat%2Fx", `/tree?ref=${d}`], [], "a".repeat(40)]);
   // A BOM added (or kept) counts: the bytes are compared.
   const bom = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
   assert.equal(sameFiles([{ path: "a", data: "hi" }], [{ path: "a", data: bom("\uFEFFhi"), encoding: "base64" }]), false);

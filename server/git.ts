@@ -1308,7 +1308,7 @@ export function gitRoutes(
     return c.json({ ref, sha, files, repo: repoView(repo) }); // (as GitHub has it now: renamed, its new name)
   });
 
-  // Where a branch is on GitHub now (one call): what an open studio checks to pull new commits on its branch. `change`:
+  // Where a branch is on GitHub now: what an open studio checks to pull new commits on its branch. `change`:
   // the stack change on it (its recorded commit, whether it's the top), so a push onto a top is pulled in as such.
   app.get("/apps/:name/git/head", async (c) => {
     const { a, r, client } = await linked(c, "read");
