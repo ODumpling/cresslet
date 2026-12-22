@@ -234,6 +234,22 @@ export async function readStacks(ctx: Ctx): Promise<StackView[]> {
 }
 
 /**
+ * The open or set-aside change on `branch` (no GitHub call): its id, the commit it's recorded at, whether it's its
+ * stack's top (the only one a push can be pulled in on without setting others aside), and how many changes its stack
+ * has set aside. Null: not a change.
+ */
+export async function changeOnBranch(ctx: Pick<Ctx, "store" | "appId">, branch: string): Promise<{ id: string; sha: string; top: boolean; setAside: boolean; aside: number } | null> {
+  const aside = await ctx.store.setAsideStackChanges(ctx.appId);
+  for (const s of byStack(await ctx.store.openStackChanges(ctx.appId))) {
+    const c = s.find((x) => x.branch === branch);
+    // `aside`: changes set aside above it, still restorable (pulling a push in on it ends that).
+    if (c) return { id: c.id, sha: c.sha, top: c === s.at(-1), setAside: false, aside: aside.filter((x) => x.stack_id === c.stack_id).length };
+  }
+  const c = aside.find((x) => x.branch === branch);
+  return c ? { id: c.id, sha: c.sha, top: false, setAside: true, aside: 0 } : null;
+}
+
+/**
  * Goes back to a change: the open changes above it in its stack are set aside (their branches kept), so it's the top
  * and the next change goes on it. Resolves to the change, for the workspace to load its commit.
  */

@@ -118,10 +118,18 @@ try {
   await page.locator("#git-dialog").evaluate((d: HTMLDialogElement) => d.close());
   const full = `octo/${app}`;
   const pushed = gh.files(full);
-  const pushedSha = gh.repo(full).refs.get("main")!;
   if (!pushed["src/App.tsx"]) fail(`not pushed: ${Object.keys(pushed)}`);
   if (Object.keys(pushed).some((p) => /^\.env\.cresslet$|node_modules|^dist\//.test(p))) fail(`local files pushed: ${Object.keys(pushed)}`);
   console.log("linked and pushed:", Object.keys(pushed).length, "files");
+
+  // A teammate pushes to main, which the workspace is on and hasn't changed: pulled in by itself.
+  if (await page.locator("#git-btn .git-dirty").count()) fail("the workspace has changes right after linking");
+  const teammate = gh.write(gh.repo(full), "main", { "TEAM.md": "from a teammate\n" }, "Team notes", "teammate");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await toast(new RegExp(`Pulled main @ ${teammate.slice(0, 7)}: new commits on GitHub`), 60000);
+  await page.locator('#tree button[data-path="TEAM.md"]').waitFor({ state: "attached", timeout: 30000 });
+  await page.locator("#git-btn").screenshot({ path: `${out}/git-pulled-main.png` });
+  console.log("pulled a teammate's push to main, by itself");
 
 
   // Two AI builder requests: two changes, each on a branch of its own cut from the one below, shown as a stack.
@@ -136,7 +144,7 @@ try {
   await page.locator("#builder-log .notice", { hasText: "Committed as change 2 of the stack" }).waitFor({ timeout: 60000 });
   const c1 = gh.repo(full).refs.get(`${STACK}/1-add-due-dates-to-tasks`), c2 = gh.repo(full).refs.get(`${STACK}/2-dark-mode`);
   if (!c1 || !c2) fail(`no change branches: ${[...gh.repo(full).refs.keys()]}`);
-  if (gh.commit(c2!).parents[0] !== c1 || gh.commit(c1!).parents[0] !== pushedSha) fail("the changes aren't a straight chain on main");
+  if (gh.commit(c2!).parents[0] !== c1 || gh.commit(c1!).parents[0] !== teammate) fail("the changes aren't a straight chain on main (at the teammate's commit, pulled in)");
   if (gh.files(full, `${STACK}/1-add-due-dates-to-tasks`)["src/dark.css"] || !gh.files(full, `${STACK}/2-dark-mode`)["src/due.ts"]) fail("a change holds the wrong turns");
   await page.locator("#stack-panel .stack-row[data-here]", { hasText: "2 · Dark mode" }).waitFor({ timeout: 30000 });
   await page.locator("#stack-panel .stack-row", { hasText: "1 · Add due dates to tasks" }).waitFor();
@@ -201,19 +209,22 @@ try {
   await page.locator("#git-dialog").evaluate((d: HTMLDialogElement) => d.close());
   console.log("deleted the set-aside branch");
 
-  // Someone pushes to the top change on GitHub: the stack says so (read again with Update pull requests), and Pull it
-  // in loads it as the top.
+  // Someone pushes to the top change on GitHub: the open studio notices (every 30 s, or when the tab is looked at
+  // again) and, the workspace being clean, pulls it in as the top (its record follows; no Pull it in needed).
   const outside = gh.write(gh.repo(full), DARKER, { "OUTSIDE.md": "pushed on GitHub\n" }, "Outside", "teammate");
-  await page.locator("#stack-submit").click();
-  const movedRow = page.locator("#stack-panel .stack-row", { hasText: "2 · Dark mode, darker" });
-  await movedRow.getByRole("button", { name: /Pull in change 2/ }).waitFor({ timeout: 60000 });
-  await page.locator("#stack-panel").screenshot({ path: `${out}/git-stack-moved.png` });
-  await movedRow.getByRole("button", { name: /Pull in change 2/ }).click();
-  await toast(/Pulled in/, 60000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await toast(new RegExp(`Pulled ${DARKER} @ ${outside.slice(0, 7)}: new commits on GitHub`), 60000);
   await page.locator('#tree button[data-path="OUTSIDE.md"]').waitFor({ state: "attached", timeout: 30000 });
-  await movedRow.getByRole("button", { name: /Pull in change 2/ }).waitFor({ state: "detached", timeout: 30000 }); // read again after it
-  void outside;
-  console.log("pulled in the push from outside");
+  const movedRow = page.locator("#stack-panel .stack-row", { hasText: "2 · Dark mode, darker" });
+  await movedRow.waitFor();
+  if (await movedRow.getByRole("button", { name: /Pull in change 2/ }).count()) fail("the stack still says change 2 moved");
+  const stackNow = await call(`/v1/apps/${app}/git/stack`, token);
+  if (stackNow.stacks[0].changes.at(-1).sha !== outside) fail(`change 2's record didn't follow the push: ${JSON.stringify(stackNow.stacks[0].changes.at(-1))}`);
+  await page.locator("#stack-panel").screenshot({ path: `${out}/git-stack-pulled.png` });
+  console.log("pulled in the push from outside, by itself");
+  // Its pull request (Update pull requests), for the landing below.
+  await page.locator("#stack-submit").click();
+  await movedRow.getByRole("link", { name: /Pull request #3/ }).waitFor({ timeout: 60000 });
 
   // Land change 1: main moves to it (its pull request merged); change 2 is the bottom now, its pull request on main.
   await page.locator("#stack-panel .stack-row", { hasText: "1 · Add due dates to tasks" }).getByRole("button", { name: /Land change 1/ }).click();
@@ -263,8 +274,8 @@ try {
   await page.screenshot({ path: `${out}/git-deployed.png` });
   console.log("merged and deployed main @", mainSha.slice(0, 7));
 
-  // A conflict: the same file changed here (by hand, on main) and on GitHub. Deploy makes the edit a change of its
-  // own, which doesn't merge. Nothing goes live.
+  // A conflict: the same file changed here (by hand, on main) and on GitHub. The push isn't pulled over the edit (the
+  // branch pill says so); Deploy makes the edit a change of its own, which doesn't merge. Nothing goes live.
   const EDITS = "feat/edits-made-in-the-studio/1-edits-made-in-the-studio";
   await page.locator('#tree button[data-path="src/App.tsx"]').click();
   await page.locator("#editor .view-lines").click();
@@ -272,7 +283,12 @@ try {
   await page.keyboard.type("// again\n");
   await page.locator("#git-btn .git-dirty").waitFor({ timeout: 30000 });
   await page.waitForTimeout(1500); // the save
-  gh.write(gh.repo(full), "main", { "src/App.tsx": "export default () => null;\n" }, "Rewrite", "teammate");
+  const rewrite = gh.write(gh.repo(full), "main", { "src/App.tsx": "export default () => null;\n" }, "Rewrite", "teammate");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.locator("#git-behind", { hasText: rewrite.slice(0, 7) }).waitFor({ timeout: 60000 });
+  if (!(await page.locator("#editor .view-lines").innerText()).replace(/\u00a0/g, " ").includes("// again")) fail("the push was pulled over the edit");
+  await page.locator("#git-btn").screenshot({ path: `${out}/git-behind.png` });
+  console.log("held a push to main over an edit");
   await page.locator("#deploy-btn").click();
   await toast(/Not deployed: feat\/edits-made-in-the-studio\/1-edits-made-in-the-studio doesn't merge cleanly into main/, 60000);
   await page.locator("#git-btn-branch", { hasText: EDITS }).waitFor();

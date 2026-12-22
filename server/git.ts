@@ -11,7 +11,7 @@ import { type Config, rootUrl } from "./config.ts";
 import type { Env } from "./admin.ts";
 import { type DeployFile, deploySource, DOTENV, HttpError, mergeDotenvText, NOT_SOURCE, publicDotenv, safePath, sourceFiles } from "./deploys.ts";
 import {
-  assertLinked, assertNotBelowTop, assertSyncable, carryOn, changePull, type PullError, commitChange, deleteSetAside, fold, followed, undoPlan, goBack, landed, landNext, landUpTo, locked, pullIn, readStacks, restore,
+  assertLinked, assertNotBelowTop, assertSyncable, carryOn, changeOnBranch, changePull, type PullError, commitChange, deleteSetAside, fold, followed, undoPlan, goBack, landed, landNext, landUpTo, locked, pullIn, readStacks, restore,
   restack, setAsideBranches, stackPulls, submitStack, updateBottom,
 } from "./stack.ts";
 import { type Account, type App, type AppRepo, type Deploy, type GitConnection, type GitProvider, id, type Role, type Store } from "./store.ts";
@@ -1306,6 +1306,16 @@ export function gitRoutes(
     if (ref === repo.default_branch) await store.updateAppRepoSync(repo, { sha });
     c.header("cache-control", "no-store"); // private project source
     return c.json({ ref, sha, files, repo: repoView(repo) }); // (as GitHub has it now: renamed, its new name)
+  });
+
+  // Where a branch is on GitHub now (one call): what an open studio checks to pull new commits on its branch. `change`:
+  // the stack change on it (its recorded commit, whether it's the top), so a push onto a top is pulled in as such.
+  app.get("/apps/:name/git/head", async (c) => {
+    const { a, r, client } = await linked(c, "read");
+    const branch = branchName(c.req.query("branch"));
+    const [sha, change] = await Promise.all([client.branchHead(r, branch), changeOnBranch({ store, appId: a.id }, branch)]);
+    c.header("cache-control", "no-store");
+    return c.json({ branch, sha, change });
   });
 
   // One commit making the branch hold exactly `files` (the workspace). `baseSha`: the commit the workspace is on;
