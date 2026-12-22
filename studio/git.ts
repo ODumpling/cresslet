@@ -740,6 +740,9 @@ export function createGitWorkspace(o: GitWorkspaceOptions) {
           if ((why = busy())) throw new Error(why);
           // (`top`: refused unless it's still its stack's top with nothing set aside, so nothing is dropped by this.)
           if (moved && change) await post("/stack/pull-in", { change: change.id, sha: h.sha, top: true });
+          // (Closed while that was recorded: its files aren't loaded into a workspace that's gone. The record follows
+          // GitHub either way: opened again, the push is pulled as a plain one.)
+          if ((why = busy())) throw new Error(why);
         } });
       } catch (e) {
         if (why) return held(why);
