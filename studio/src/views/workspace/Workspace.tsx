@@ -377,14 +377,23 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
     setBehind(null);
     if (!gitState || !user || !deploy?.name || !container || !g) return;
     let live = true, checking = false;
+    // Not while something else works on the workspace, or just after an edit (one being typed isn't written over).
+    const busy = () => {
+      const e = engine.current;
+      if (builder.current?.busy() || busyNow.current.deploying || busyNow.current.stack || e?.cresslet?.deploying()) return "the workspace is busy";
+      if (e && Date.now() - e.changedAt < 5_000) return "the workspace is being edited";
+      return null;
+    };
     const check = async () => {
-      if (checking || document.visibilityState !== "visible") return;
-      if (builder.current?.busy() || busyNow.current.deploying || busyNow.current.stack) return;
+      if (checking || document.visibilityState !== "visible" || busy()) return;
       checking = true;
       try {
-        const r = await g.pullLatest();
+        const r = await g.pullLatest(busy);
         if (!live) return;
-        setBehind(r.status === "held" ? { branch: r.branch, sha: r.sha!, reason: r.reason! } : null);
+        // (Held only for being busy: checked again soon, not shown.)
+        if (!(r.status === "held" && r.reason!.startsWith("the workspace is "))) {
+          setBehind(r.status === "held" ? { branch: r.branch, sha: r.sha!, reason: r.reason! } : null);
+        }
         if (r.status === "pulled") {
           toast(`Pulled ${r.branch} @ ${r.sha!.slice(0, 7)}: new commits on GitHub`, 6000);
           setGitTick((n) => n + 1);

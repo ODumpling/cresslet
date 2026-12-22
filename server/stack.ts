@@ -638,10 +638,14 @@ async function movedChange(ctx: Ctx, changeId: string, sha: string) {
  * commit; the changes above it are set aside for good (they don't hold that commit; their branches kept, their pull
  * requests closed). The next change goes on it.
  */
-export function pullIn(ctx: Ctx, changeId: string, sha: string): Promise<{ change: ChangeView; dropped: number; pullErrors?: PullError[] }> {
+/** `onlyTop` (the studio pulling new commits by itself): refused unless it's its stack's top with nothing set aside. */
+export function pullIn(ctx: Ctx, changeId: string, sha: string, { onlyTop = false } = {}): Promise<{ change: ChangeView; dropped: number; pullErrors?: PullError[] }> {
   return locked(ctx.appId, async () => {
     const { c, open, head } = await movedChange(ctx, changeId, sha);
     const above = open.filter((x) => x.stack_id === c.stack_id && x.position > c.position);
+    if (onlyTop && (above.length || (await ctx.store.setAsideStackChanges(ctx.appId)).some((x) => x.stack_id === c.stack_id))) {
+      throw new HttpError(409, `${c.branch} isn't its stack's top with nothing set aside any more: look at the stack again`, "conflict");
+    }
     await ctx.store.db.tx(async () => {
       await ctx.store.setAsideAbove(ctx.appId, c.stack_id, c.position);
       await ctx.store.detachSetAside(ctx.appId, c.stack_id, id("stk"));

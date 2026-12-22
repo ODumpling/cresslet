@@ -178,7 +178,7 @@ export function sameFiles(a: GitFile[], b: GitFile[]): boolean {
   const text = (f: GitFile) => {
     if (f.encoding !== "base64") return `t:${f.data}`;
     try {
-      return `t:${new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(f.data), (ch) => ch.charCodeAt(0)))}`;
+      return `t:${new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(atob(f.data), (ch) => ch.charCodeAt(0)))}`;
     } catch {
       return `b:${f.data}`;
     }
@@ -696,16 +696,18 @@ export function createGitWorkspace(o: GitWorkspaceOptions) {
      * aside, or a top with changes set aside above it: said, not loaded), `current`, or `gone` (the branch isn't on GitHub). A stack's top pushed to is pulled in as
      * the top (its record follows the push), as **Pull it in** does.
      */
-    pullLatest: () => serial(async (): Promise<{ status: "current" | "pulled" | "held" | "gone"; branch: string; sha?: string; reason?: string }> => {
+    /**
+     * `busy`: why the workspace shouldn't be loaded into now (a deploy building, edits being made), asked again right
+     * before it is; held then.
+     */
+    pullLatest: (busy: () => string | null = () => null) => serial(async (): Promise<{ status: "current" | "pulled" | "held" | "gone"; branch: string; sha?: string; reason?: string }> => {
       const s = o.state();
       if (!s?.headSha || !o.app()) return { status: "current", branch: s?.activeBranch ?? "" };
       const branch = s.activeBranch;
       const h = await o.api<{ sha: string | null; change: { id: string; sha: string; top: boolean; setAside: boolean; aside: number } | null }>(path(`/head?branch=${encodeURIComponent(branch)}`));
-      const now = o.state();
-      // (Moved to another branch or commit meanwhile: that step read what it needed; checked again next time.)
-      if (!now || now.activeBranch !== branch || now.headSha !== s.headSha) return { status: "current", branch };
+      const now = o.state()!; // (as of now: marked changed meanwhile, say)
       if (!h.sha) return { status: "gone", branch };
-      if (h.sha === now.headSha || h.sha === now.mergeParent) return { status: "current", branch };
+      if (h.sha === now.headSha) return { status: "current", branch };
       const held = (reason: string) => ({ status: "held" as const, branch, sha: h.sha!, reason });
       if (now.mergeParent || now.conflicts?.length) return held("a merge is being resolved here");
       if (now.undo) return held("an undo is being finished here");
@@ -727,8 +729,11 @@ export function createGitWorkspace(o: GitWorkspaceOptions) {
           return held("this workspace has changes not pushed yet");
         }
       }
+      const why = busy();
+      if (why) return held(why);
       const change = h.change;
-      await pullNow(branch, h.sha, moved && change ? { before: async () => void await post("/stack/pull-in", { change: change.id, sha: h.sha }) } : {});
+      // (`top`: refused unless it's still its stack's top with nothing set aside, so nothing is dropped by this.)
+      await pullNow(branch, h.sha, moved && change ? { before: async () => void await post("/stack/pull-in", { change: change.id, sha: h.sha, top: true }) } : {});
       o.log?.(`pulled ${branch} @ ${h.sha.slice(0, 7)} (new on GitHub)`);
       return { status: "pulled", branch, sha: h.sha };
     }),

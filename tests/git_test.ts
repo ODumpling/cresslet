@@ -1134,6 +1134,11 @@ test("head: where a branch is on GitHub now, and the stack change on it (for an 
   assert.equal((await t.send("POST", "/v1/apps/shop/git/stack/back", tok, { change: c1.change.id })).status, 200);
   assert.deepEqual((await head(c1.branch)).body.change, { id: c1.change.id, sha: c1.sha, top: true, setAside: false, aside: 1 });
   assert.deepEqual((await head(c2.branch)).body.change, { id: c2.change.id, sha: c2.sha, top: false, setAside: true, aside: 0 });
+  // Pulled in by the studio by itself (`top`): refused while its stack has changes set aside (they'd be dropped).
+  const pushed1 = t.gh.write(t.gh.repo("octo/shop"), c1.branch, { "z.txt": "outside" });
+  const refused = await t.send("POST", "/v1/apps/shop/git/stack/pull-in", tok, { change: c1.change.id, sha: pushed1, top: true });
+  assert.deepEqual([refused.status, refused.body.error], [409, "conflict"]);
+  assert.deepEqual((await head(c2.branch)).body.change.setAside, true); // nothing dropped
   // Read access is enough; without access to the app, nothing.
   const eve = await t.account("eve@b.co");
   assert.equal((await head("main", eve)).status, 403);

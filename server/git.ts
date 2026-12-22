@@ -1397,9 +1397,11 @@ export function gitRoutes(
   for (const [path, fn] of [["pull-in", pullIn], ["carry-on", carryOn]] as const) {
     app.post(`/apps/:name/git/stack/${path}`, async (c) => {
       const { a, r, repo, client } = await linked(c, "deploy");
-      const input = await body<{ change?: unknown; sha?: unknown } | null>(c) ?? {};
+      const input = await body<{ change?: unknown; sha?: unknown; top?: unknown } | null>(c) ?? {};
       if (typeof input.change !== "string") throw new HttpError(400, "change must be a change's id");
-      return c.json(await fn({ provider: client, store, appId: a.id, repo, r }, input.change, shaOf(input.sha, "sha")));
+      const ctx = { provider: client, store, appId: a.id, repo, r }, sha = shaOf(input.sha, "sha");
+      // (`top`: the studio pulling new commits by itself: only onto a top with nothing set aside.)
+      return c.json(await (fn === pullIn ? pullIn(ctx, input.change, sha, { onlyTop: input.top === true }) : fn(ctx, input.change, sha)));
     });
   }
   // Changes set aside, listed (Source control), and deleted.

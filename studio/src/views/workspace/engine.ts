@@ -115,6 +115,8 @@ export class Engine {
   private installFailed = false;
   /** Counts the workspace's changes (studio/git.ts: a sync is clean only if none came in meanwhile). */
   private rev = 0;
+  /** When the workspace last changed (ms). */
+  changedAt = 0;
 
   constructor(project: StoredProject, cb: Callbacks, editorEl: HTMLElement) {
     this.project = project;
@@ -613,6 +615,7 @@ export class Engine {
   /** The workspace changed (the user, or the AI builder's tools). */
   changed() {
     this.rev++;
+    this.changedAt = Date.now();
     this.git.markDirty();
     if (!this.disposed) this.cb.edited?.();
   }

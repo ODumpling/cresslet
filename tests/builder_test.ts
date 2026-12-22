@@ -611,7 +611,7 @@ test("git: new commits on the workspace's branch are pulled in when nothing here
   const top = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: { id: "chg_1", sha: "a".repeat(40), top: true, setAside: false, aside: 0 } } });
   assert.equal((await top.git.pullLatest()).status, "pulled");
   assert.deepEqual(paths(top), ["/head?branch=feat%2Fx", `/tree?ref=${d}`, "/stack/pull-in"]);
-  assert.deepEqual(top.calls[2].body, { change: "chg_1", sha: d });
+  assert.deepEqual(top.calls[2].body, { change: "chg_1", sha: d, top: true }); // only while it's a top with nothing set aside
   assert.equal(top.state.headSha, d);
   // …its record there already (pulled in from another browser): just loaded.
   const followed = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: { id: "chg_1", sha: d, top: true, setAside: false, aside: 0 } } });
@@ -652,6 +652,15 @@ test("git: new commits on the workspace's branch are pulled in when nothing here
   assert.deepEqual([dirty.state.headSha, dirty.state.dirty, dirty.hydrated.length], [d, false, 1]);
   assert.equal(sameFiles([{ path: "a", data: btoa("hi"), encoding: "base64" }], [{ path: "a", data: "hi" }]), true);
   assert.equal(sameFiles([{ path: "a", data: "hi" }], [{ path: "a", data: "hi" }, { path: "b", data: "" }]), false);
+
+  // Busy (a deploy building, an edit being typed), asked again right before loading: held, nothing loaded.
+  const busy = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: null } });
+  assert.deepEqual(await busy.git.pullLatest(() => "the workspace is busy"), { status: "held", branch: "feat/x", sha: d, reason: "the workspace is busy" });
+  assert.deepEqual([paths(busy), busy.hydrated], [["/head?branch=feat%2Fx"], []]);
+  // A BOM added (or kept) counts: the bytes are compared.
+  const bom = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
+  assert.equal(sameFiles([{ path: "a", data: "hi" }], [{ path: "a", data: bom("\uFEFFhi"), encoding: "base64" }]), false);
+  assert.equal(sameFiles([{ path: "a", data: "\uFEFFhi" }], [{ path: "a", data: bom("\uFEFFhi"), encoding: "base64" }]), true);
 
   // Gone on GitHub: said (a push from here says what to do), nothing loaded.
   const gone = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: null, change: null } });
