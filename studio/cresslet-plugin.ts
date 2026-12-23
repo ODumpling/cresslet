@@ -319,7 +319,17 @@ export function createCresslet(c: Container, opts: CressletOptions) {
   };
 
   /** `cfg`, `target`: read before an approval, so the app it named is the one deployed to. */
-  async function deploy(log: Log = () => {}, signal: AbortSignal | undefined = undefined, cfg: CressletConfig | undefined = undefined, target: Target | undefined = undefined): Promise<DeployResult> {
+  /** Deploys under way (from the Deploy button, the terminal, the AI builder). */
+  let deploying = 0;
+  async function deploy(...args: Parameters<typeof deployNow>): Promise<DeployResult> {
+    deploying++;
+    try {
+      return await deployNow(...args);
+    } finally {
+      deploying--;
+    }
+  }
+  async function deployNow(log: Log = () => {}, signal: AbortSignal | undefined = undefined, cfg: CressletConfig | undefined = undefined, target: Target | undefined = undefined): Promise<DeployResult> {
     cfg ??= await config();
     target ??= targetOf(cfg);
     if (target.env && (!target.app || target.create)) throw new Error(`deploy the app to production once before deploying it to ${target.env}`);
@@ -869,5 +879,5 @@ export function createCresslet(c: Container, opts: CressletOptions) {
     }
   });
 
-  return { build, deploy, config, sql };
+  return { build, deploy, config, sql, deploying: () => deploying > 0 };
 }

@@ -436,11 +436,11 @@ test("cresslet deploy from the builder: asks first, deploys to the app it named,
 // ---- source control (studio/git.ts): branch first, merge then deploy
 
 const gitMod = "../studio/git.ts"; // browser module: typed by studio/tsconfig.json, not this program
-const { createGitWorkspace, branchSlug, commitMessage, landBlocked } = await import(gitMod);
+const { createGitWorkspace, branchSlug, commitMessage, landBlocked, sameFiles } = await import(gitMod);
 
 /** A linked project over a scripted /v1/apps/:name/git API: the calls it made, its state, what was loaded. */
-function fakeGit({ taken = [] as string[], merge = null as Json, onDefault = true, hydrate = null as null | ((f: Json) => Promise<void>), duringSync = () => {}, duringStack = () => {}, duringBack = () => {}, duringRestore = () => {}, stackError = null as string | null } = {}) {
-  const opts = { stackError };
+function fakeGit({ taken = [] as string[], merge = null as Json, onDefault = true, hydrate = null as null | ((f: Json) => Promise<void>), duringSync = () => {}, duringStack = () => {}, duringBack = () => {}, duringRestore = () => {}, stackError = null as string | null, head = null as Json } = {}) {
+  const opts = { stackError, head };
   const calls: { path: string; body?: Json }[] = [];
   const hydrated: Json[] = [];
   let state: Json = {
@@ -507,6 +507,7 @@ function fakeGit({ taken = [] as string[], merge = null as Json, onDefault = tru
       if (body.change === "chg_edit") rev.n++; // an edit while it's on GitHub
       return { change: { id: body.change, sha: "7".repeat(40) } };
     }
+    if (path.includes("/git/head?")) return opts.head ?? { branch: state.activeBranch, sha: state.headSha, change: null };
     if (path.includes("/git/tree")) return { sha: "d".repeat(40), files: [{ path: "a.txt", data: "pulled" }] };
     if (path.includes("/git/conflicts") && path.includes("1-bin")) throw Object.assign(new Error("logo.png can't be resolved in the studio"), { status: 409, code: "merge_unresolvable" });
     if (path.includes("/git/conflicts")) return { intoSha: "f".repeat(40), headSha: "9".repeat(40), conflicts: ["app.txt"], files: [{ path: "app.txt", data: "<<<<<<< feat/x\na\n=======\nb\n>>>>>>> main\n" }] };
@@ -586,6 +587,95 @@ test("git: a turn's commit is a change of the stack: on its own branch from the 
   on.state.activeBranch = "feat/s/1-one";
   assert.equal((await on.git.stacks()).current?.id, "stk_1");
   assert.equal((await fakeGit().git.stacks()).current, null);
+});
+
+test("git: new commits on the workspace's branch are pulled in when nothing here would be lost; held otherwise", async () => {
+  const d = "d".repeat(40);
+  const paths = (g: Json) => g.calls.map((x: Json) => x.path.split("/git")[1]);
+  // Up to date: one look, nothing loaded.
+  const same = fakeGit({ onDefault: false });
+  assert.deepEqual(await same.git.pullLatest(), { status: "current", branch: "feat/x" });
+  assert.deepEqual([paths(same), same.hydrated], [["/head?branch=feat%2Fx"], []]);
+
+  // Pushed to from elsewhere, the workspace clean: loaded at that commit.
+  const g = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: null } });
+  assert.deepEqual(await g.git.pullLatest(), { status: "pulled", branch: "feat/x", sha: d });
+  assert.deepEqual(paths(g), ["/head?branch=feat%2Fx", `/tree?ref=${d}`]);
+  assert.deepEqual([g.state.activeBranch, g.state.headSha, g.state.dirty, g.hydrated.length], ["feat/x", d, false, 1]);
+  // On the default branch, its base follows too.
+  const main = fakeGit({ head: { branch: "main", sha: d, change: null } });
+  assert.equal((await main.git.pullLatest()).status, "pulled");
+  assert.deepEqual([main.state.headSha, main.state.baseSha], [d, d]);
+
+  // A stack's top pushed to: pulled in as the top (its record follows) before its files are written.
+  const top = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: { id: "chg_1", sha: "a".repeat(40), top: true, setAside: false, aside: 0 } } });
+  assert.equal((await top.git.pullLatest()).status, "pulled");
+  assert.deepEqual(paths(top), ["/head?branch=feat%2Fx", `/tree?ref=${d}`, "/stack/pull-in"]);
+  assert.deepEqual(top.calls[2].body, { change: "chg_1", sha: d, top: true }); // only while it's a top with nothing set aside
+  assert.equal(top.state.headSha, d);
+  // …its record there already (pulled in from another browser): just loaded.
+  const followed = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: { id: "chg_1", sha: d, top: true, setAside: false, aside: 0 } } });
+  assert.equal((await followed.git.pullLatest()).status, "pulled");
+  assert.deepEqual(paths(followed), ["/head?branch=feat%2Fx", `/tree?ref=${d}`]);
+
+  // Held, nothing loaded or recorded: changes here, a merge or undo under way, a change below its top, set aside, or a
+  // top whose stack has changes set aside (pulling in would drop them).
+  const held: [string, Json, Json][] = [
+    ["a merge", { mergeParent: "f".repeat(40), conflicts: ["a.txt"] }, null],
+    ["an undo", { undo: { title: "Undo: x", conflicts: [] } }, null],
+    ["Update stack", { restack: { stack: "stk_1", returnTo: "feat/x" } }, null],
+    ["below its stack's top", {}, { id: "chg_1", sha: "a".repeat(40), top: false, setAside: false, aside: 0 }],
+    ["set aside", {}, { id: "chg_1", sha: "a".repeat(40), top: false, setAside: true, aside: 0 }],
+    ["set aside that pulling it in would drop", {}, { id: "chg_1", sha: "a".repeat(40), top: true, setAside: false, aside: 2 }],
+  ];
+  for (const [why, patch, change] of held) {
+    const h = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change } });
+    h.state = { ...h.state, ...patch };
+    const r = await h.git.pullLatest();
+    assert.deepEqual([r.status, r.sha], ["held", d], why);
+    assert.match(r.reason, new RegExp(why), why);
+    assert.deepEqual([paths(h), h.hydrated, h.state.headSha], [["/head?branch=feat%2Fx"], [], "a".repeat(40)], why);
+  }
+
+  // Marked changed: compared with the commit it's on (once per edit). Different: held, and not read again until an
+  // edit; the same files (only loaded, by a deploy's merge, say): nothing to lose, pulled.
+  const dirty = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: null } });
+  dirty.state.dirty = true;
+  const r1 = await dirty.git.pullLatest();
+  assert.deepEqual([r1.status, r1.reason], ["held", "this workspace has changes not pushed yet"]);
+  assert.deepEqual(paths(dirty), ["/head?branch=feat%2Fx", `/tree?ref=${"a".repeat(40)}`]);
+  assert.equal((await dirty.git.pullLatest()).status, "held");
+  assert.equal(paths(dirty).filter((x: string) => x.startsWith("/tree")).length, 1); // not read again
+  dirty.files.list = [{ path: "a.txt", data: "pulled" }]; // the commit's files (the fake's tree), after an edit
+  dirty.rev.n++;
+  assert.deepEqual(await dirty.git.pullLatest(), { status: "pulled", branch: "feat/x", sha: d });
+  assert.deepEqual([dirty.state.headSha, dirty.state.dirty, dirty.hydrated.length], [d, false, 1]);
+  assert.equal(sameFiles([{ path: "a", data: btoa("hi"), encoding: "base64" }], [{ path: "a", data: "hi" }]), true);
+  assert.equal(sameFiles([{ path: "a", data: "hi" }], [{ path: "a", data: "hi" }, { path: "b", data: "" }]), false);
+
+  // Busy (a deploy building, an edit being typed), asked again right before loading: held, nothing loaded.
+  const busy = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: null } });
+  assert.deepEqual(await busy.git.pullLatest(() => "the workspace is busy"), { status: "held", branch: "feat/x", sha: d, reason: "the workspace is busy" });
+  assert.deepEqual([paths(busy), busy.hydrated], [["/head?branch=feat%2Fx"], []]);
+  // …also once its files are in hand (closed, or a deploy started meanwhile): no pull-in recorded, nothing loaded.
+  let asked = 0;
+  const late = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: { id: "chg_1", sha: "a".repeat(40), top: true, setAside: false, aside: 0 } } });
+  const r2 = await late.git.pullLatest(() => (asked++ ? "the workspace is closed" : null));
+  assert.deepEqual([r2.status, r2.reason], ["held", "the workspace is closed"]);
+  assert.deepEqual([paths(late), late.hydrated, late.state.headSha], [["/head?branch=feat%2Fx", `/tree?ref=${d}`], [], "a".repeat(40)]);
+  // …and once the pull-in is recorded (closed meanwhile): its files aren't loaded.
+  let n = 0;
+  const after = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: d, change: { id: "chg_1", sha: "a".repeat(40), top: true, setAside: false, aside: 0 } } });
+  const r3 = await after.git.pullLatest(() => (n++ > 1 ? "the workspace is closed" : null));
+  assert.deepEqual([r3.status, paths(after).at(-1), after.hydrated, after.state.headSha], ["held", "/stack/pull-in", [], "a".repeat(40)]);
+  // A BOM added (or kept) counts: the bytes are compared.
+  const bom = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
+  assert.equal(sameFiles([{ path: "a", data: "hi" }], [{ path: "a", data: bom("\uFEFFhi"), encoding: "base64" }]), false);
+  assert.equal(sameFiles([{ path: "a", data: "\uFEFFhi" }], [{ path: "a", data: bom("\uFEFFhi"), encoding: "base64" }]), true);
+
+  // Gone on GitHub: said (a push from here says what to do), nothing loaded.
+  const gone = fakeGit({ onDefault: false, head: { branch: "feat/x", sha: null, change: null } });
+  assert.equal((await gone.git.pullLatest()).status, "gone");
 });
 
 test("git: edits on a change below its stack's top (one added elsewhere) go on a branch of their own when switching away", async () => {

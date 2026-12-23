@@ -11,7 +11,7 @@ import { type Config, rootUrl } from "./config.ts";
 import type { Env } from "./admin.ts";
 import { type DeployFile, deploySource, DOTENV, HttpError, mergeDotenvText, NOT_SOURCE, publicDotenv, safePath, sourceFiles } from "./deploys.ts";
 import {
-  assertLinked, assertNotBelowTop, assertSyncable, carryOn, changePull, type PullError, commitChange, deleteSetAside, fold, followed, undoPlan, goBack, landed, landNext, landUpTo, locked, pullIn, readStacks, restore,
+  assertLinked, assertNotBelowTop, assertSyncable, carryOn, changeOnBranch, changePull, type PullError, commitChange, deleteSetAside, fold, followed, undoPlan, goBack, landed, landNext, landUpTo, locked, pullIn, readStacks, restore,
   restack, setAsideBranches, stackPulls, submitStack, updateBottom,
 } from "./stack.ts";
 import { type Account, type App, type AppRepo, type Deploy, type GitConnection, type GitProvider, id, type Role, type Store } from "./store.ts";
@@ -1308,6 +1308,16 @@ export function gitRoutes(
     return c.json({ ref, sha, files, repo: repoView(repo) }); // (as GitHub has it now: renamed, its new name)
   });
 
+  // Where a branch is on GitHub now: what an open studio checks to pull new commits on its branch. `change`:
+  // the stack change on it (its recorded commit, whether it's the top), so a push onto a top is pulled in as such.
+  app.get("/apps/:name/git/head", async (c) => {
+    const { a, r, client } = await linked(c, "read");
+    const branch = branchName(c.req.query("branch"));
+    const [sha, change] = await Promise.all([client.branchHead(r, branch), changeOnBranch({ store, appId: a.id }, branch)]);
+    c.header("cache-control", "no-store");
+    return c.json({ branch, sha, change });
+  });
+
   // One commit making the branch hold exactly `files` (the workspace). `baseSha`: the commit the workspace is on;
   // if the branch has moved since, 409 and nothing is written (pull, then sync again).
   app.post("/apps/:name/git/sync", async (c) => {
@@ -1387,9 +1397,11 @@ export function gitRoutes(
   for (const [path, fn] of [["pull-in", pullIn], ["carry-on", carryOn]] as const) {
     app.post(`/apps/:name/git/stack/${path}`, async (c) => {
       const { a, r, repo, client } = await linked(c, "deploy");
-      const input = await body<{ change?: unknown; sha?: unknown } | null>(c) ?? {};
+      const input = await body<{ change?: unknown; sha?: unknown; top?: unknown } | null>(c) ?? {};
       if (typeof input.change !== "string") throw new HttpError(400, "change must be a change's id");
-      return c.json(await fn({ provider: client, store, appId: a.id, repo, r }, input.change, shaOf(input.sha, "sha")));
+      const ctx = { provider: client, store, appId: a.id, repo, r }, sha = shaOf(input.sha, "sha");
+      // (`top`: the studio pulling new commits by itself: only onto a top with nothing set aside.)
+      return c.json(await (fn === pullIn ? pullIn(ctx, input.change, sha, { onlyTop: input.top === true }) : fn(ctx, input.change, sha)));
     });
   }
   // Changes set aside, listed (Source control), and deleted.

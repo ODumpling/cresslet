@@ -365,6 +365,56 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
   // workspace moves (a turn committed a change) and with the checks above.
   const [stack, setStack] = useState<Stack | null>(null);
   const [stackBusy, setStackBusy] = useState(false);
+  // New commits on the workspace's own branch (pushed from elsewhere: a teammate, another browser, CI): pulled in
+  // when nothing here would be lost (git.pullLatest), checked every 30 s and when the tab is looked at again, never
+  // while the AI builder, a deploy or a stack action is working. Held ones are shown on the branch pill (Pull is in
+  // Source control).
+  const [behind, setBehind] = useState<{ branch: string; sha: string; reason: string } | null>(null);
+  const busyNow = useRef({ deploying: false, stack: false });
+  busyNow.current = { deploying, stack: stackBusy };
+  useEffect(() => {
+    const g = engine.current?.git;
+    setBehind(null);
+    if (!gitState || !user || !deploy?.name || !container || !g) return;
+    let live = true, checking = false;
+    // Not while something else works on the workspace, or just after an edit (one being typed isn't written over).
+    const busy = () => {
+      if (!live) return "the workspace is closed";
+      const e = engine.current;
+      if (builder.current?.busy() || busyNow.current.deploying || busyNow.current.stack || e?.cresslet?.deploying()) return "the workspace is busy";
+      if (e && Date.now() - e.changedAt < 5_000) return "the workspace is being edited";
+      return null;
+    };
+    const check = async () => {
+      if (checking || document.visibilityState !== "visible" || busy()) return;
+      checking = true;
+      try {
+        const r = await g.pullLatest(busy);
+        if (!live) return;
+        // (Held only for being busy: checked again soon, not shown.)
+        if (!(r.status === "held" && r.reason!.startsWith("the workspace is "))) {
+          setBehind(r.status === "held" ? { branch: r.branch, sha: r.sha!, reason: r.reason! } : null);
+        }
+        if (r.status === "pulled") {
+          toast(`Pulled ${r.branch} @ ${r.sha!.slice(0, 7)}: new commits on GitHub`, 6000);
+          setGitTick((n) => n + 1);
+        }
+      } catch {
+        // (Offline, GitHub not connected, an edit while it loaded: tried again next time.)
+      } finally {
+        checking = false;
+      }
+    };
+    void check();
+    const t = setInterval(() => void check(), 30_000);
+    const seen = () => void check();
+    document.addEventListener("visibilitychange", seen);
+    return () => {
+      live = false;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", seen);
+    };
+  }, [gitState?.owner, gitState?.repo, gitState?.activeBranch, user, deploy?.name, container]);
   /** Pull requests GitHub wouldn't close or reopen, said (going back again tries the closing again). */
   const pullsSaid = (errors: PullError[] | undefined, what: string) =>
     errors?.length ? ` Pull requests not ${what}: ${errors.map((x) => `change ${x.position} (${x.error})`).join(", ")}.` : "";
@@ -676,6 +726,10 @@ function ProjectWorkspace({ project }: { project: StoredProject }) {
                 {gitState.dirty ? <span className="git-dirty" aria-hidden="true" /> : null}
                 {upstreamMoved ? <span className="git-upstream" title={`${gitState.defaultBranch} was updated on GitHub`}>{`↓ ${gitState.defaultBranch}`}</span> : null}
                 {upstreamMoved ? <SrOnly>{` (${gitState.defaultBranch} was updated on GitHub: pull, or deploy to merge it)`}</SrOnly> : null}
+                {behind?.branch === gitState.activeBranch ? (
+                  <span className="git-upstream" id="git-behind" title={`${behind.branch} has new commits on GitHub (${behind.sha.slice(0, 7)}), not pulled: ${behind.reason}`} aria-hidden="true">{`↓ ${behind.sha.slice(0, 7)}`}</span>
+                ) : null}
+                {behind?.branch === gitState.activeBranch ? <SrOnly>{` (${behind.branch} has new commits on GitHub, not pulled: ${behind.reason})`}</SrOnly> : null}
                 <SrOnly>{gitState.dirty ? " (changes not pushed)" : ""}</SrOnly><SrOnly>: source control</SrOnly>
               </button>
             ) : (

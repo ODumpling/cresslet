@@ -1112,6 +1112,38 @@ test("stack: a change pushed to on GitHub is pulled in or carried on from; chang
   assert.equal((await t.send("POST", "/v1/apps/shop/git/sync", tok, { branch: c1.branch, baseSha: again, files: files("3") })).status, 200);
 }));
 
+test("head: where a branch is on GitHub now, and the stack change on it (for an open studio to pull new commits)", withServer(async (t) => {
+  const { tok, linked } = await linkedShop(t);
+  const head = async (branch: string, token = tok) => t.send("GET", `/v1/apps/shop/git/head?branch=${encodeURIComponent(branch)}`, token);
+  assert.deepEqual((await head("main")).body, { branch: "main", sha: linked.sha, change: null });
+  const pushed = t.gh.write(t.gh.repo("octo/shop"), "main", { "x.txt": "from a teammate" });
+  assert.equal((await head("main")).body.sha, pushed);
+  assert.deepEqual((await head("nope")).body, { branch: "nope", sha: null, change: null });
+  assert.equal((await head("../x")).status, 400);
+  // Stack changes: which one, its recorded commit, whether it's the top, and how many its stack has set aside.
+  const files = (x: string) => [...linked.files, { path: "app.txt", data: x }];
+  const add = async (from: string, baseSha: string, title: string, x: string) =>
+    (await t.send("POST", "/v1/apps/shop/git/stack", tok, { from, baseSha, files: files(x), title })).body;
+  const c1 = await add("main", pushed, "One", "1");
+  const c2 = await add(c1.branch, c1.sha, "Two", "2");
+  assert.deepEqual((await head(c1.branch)).body.change, { id: c1.change.id, sha: c1.sha, top: false, setAside: false, aside: 0 });
+  assert.deepEqual((await head(c2.branch)).body.change, { id: c2.change.id, sha: c2.sha, top: true, setAside: false, aside: 0 });
+  const outside = t.gh.write(t.gh.repo("octo/shop"), c2.branch, { "y.txt": "outside" });
+  assert.deepEqual([(await head(c2.branch)).body.sha, (await head(c2.branch)).body.change.sha], [outside, c2.sha]);
+  // Gone back to change 1: it's the top, with one set aside; change 2 is set aside.
+  assert.equal((await t.send("POST", "/v1/apps/shop/git/stack/back", tok, { change: c1.change.id })).status, 200);
+  assert.deepEqual((await head(c1.branch)).body.change, { id: c1.change.id, sha: c1.sha, top: true, setAside: false, aside: 1 });
+  assert.deepEqual((await head(c2.branch)).body.change, { id: c2.change.id, sha: c2.sha, top: false, setAside: true, aside: 0 });
+  // Pulled in by the studio by itself (`top`): refused while its stack has changes set aside (they'd be dropped).
+  const pushed1 = t.gh.write(t.gh.repo("octo/shop"), c1.branch, { "z.txt": "outside" });
+  const refused = await t.send("POST", "/v1/apps/shop/git/stack/pull-in", tok, { change: c1.change.id, sha: pushed1, top: true });
+  assert.deepEqual([refused.status, refused.body.error], [409, "conflict"]);
+  assert.deepEqual((await head(c2.branch)).body.change.setAside, true); // nothing dropped
+  // Read access is enough; without access to the app, nothing.
+  const eve = await t.account("eve@b.co");
+  assert.equal((await head("main", eve)).status, 403);
+}));
+
 test("stack: on a protected default branch, Land next merges each bottom pull request through GitHub (reviews, up to date), then the next is on it", withServer(async (t) => {
   const { tok, linked } = await linkedShop(t);
   const files = (x: string) => [...linked.files, { path: "app.txt", data: x }];

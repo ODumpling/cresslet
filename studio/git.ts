@@ -172,6 +172,21 @@ export interface Provenance {
   files: GitFile[];
 }
 
+/** The same files (paths and contents; text sent as base64 counts as that text). */
+export function sameFiles(a: GitFile[], b: GitFile[]): boolean {
+  if (a.length !== b.length) return false;
+  const text = (f: GitFile) => {
+    if (f.encoding !== "base64") return `t:${f.data}`;
+    try {
+      return `t:${new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(atob(f.data), (ch) => ch.charCodeAt(0)))}`;
+    } catch {
+      return `b:${f.data}`;
+    }
+  };
+  const want = new Map(a.map((f) => [f.path, text(f)]));
+  return b.every((f) => want.get(f.path) === text(f));
+}
+
 /**
  * One project's source control: changes (each builder turn's commit on a branch of its own, stacked: server/stack.ts),
  * sync (one commit of the workspace), pull, and merge-then-deploy. Steps run one at a time.
@@ -192,6 +207,8 @@ export function createGitWorkspace(o: GitWorkspaceOptions) {
   };
 
   const revision = () => o.revision?.() ?? 0;
+  /** pullLatest: the commit and revision whose files were found to differ from that commit's (not read again). */
+  let differs = "";
 
   /** Dotenv files whose public entries aren't `env`'s (as the workspace exports them). */
   const envKept = (env: { path: string; data: string }[], files: GitFile[]) => env.filter((e) => files.find((f) => f.path === e.path)?.data !== e.data).map((e) => e.path);
@@ -672,6 +689,68 @@ export function createGitWorkspace(o: GitWorkspaceOptions) {
     },
     /** Loads a branch (default: the active one) into the workspace. Changes here are lost: sync first. */
     pull: (branch?: string) => serial(() => pullNow(branch ?? o.state()!.activeBranch)),
+    /**
+     * The active branch's new commits on GitHub (pushed from elsewhere: a teammate, another browser, CI), pulled in when
+     * nothing here would be lost. Resolves to what it found: `pulled` (the workspace is on `sha` now), `held` (the branch
+     * moved, but this workspace has changes, is mid-merge or undo, or the branch is a change below its stack's top, set
+     * aside, or a top with changes set aside above it: said, not loaded), `current`, or `gone` (the branch isn't on GitHub). A stack's top pushed to is pulled in as
+     * the top (its record follows the push), as **Pull it in** does.
+     */
+    /**
+     * `busy`: why the workspace shouldn't be loaded into now (a deploy building, edits being made), asked again right
+     * before it is; held then.
+     */
+    pullLatest: (busy: () => string | null = () => null) => serial(async (): Promise<{ status: "current" | "pulled" | "held" | "gone"; branch: string; sha?: string; reason?: string }> => {
+      const s = o.state();
+      if (!s?.headSha || !o.app()) return { status: "current", branch: s?.activeBranch ?? "" };
+      const branch = s.activeBranch;
+      const h = await o.api<{ sha: string | null; change: { id: string; sha: string; top: boolean; setAside: boolean; aside: number } | null }>(path(`/head?branch=${encodeURIComponent(branch)}`));
+      const now = o.state()!; // (as of now: marked changed meanwhile, say)
+      if (!h.sha) return { status: "gone", branch };
+      if (h.sha === now.headSha) return { status: "current", branch };
+      const held = (reason: string) => ({ status: "held" as const, branch, sha: h.sha!, reason });
+      if (now.mergeParent || now.conflicts?.length) return held("a merge is being resolved here");
+      if (now.undo) return held("an undo is being finished here");
+      if (now.restack) return held("Update stack is waiting on this change");
+      if (h.change?.setAside) return held(`${branch} is a change set aside`);
+      const moved = h.change && h.change.sha !== h.sha;
+      if (moved && !h.change!.top) return held(`${branch} is a change below its stack's top`);
+      // (Pulling it in would set those aside for good: Restore or Pull it in in the stack is the user's call.)
+      if (moved && h.change!.aside) return held(`${branch}'s stack has changes set aside that pulling it in would drop`);
+      if (now.dirty) {
+        // Marked changed, but maybe only by loading files (a deploy's merge, npm install): the workspace is compared with
+        // the commit it's on, once per edit; the same files, nothing here would be lost.
+        const rev = revision();
+        const key = `${now.headSha}:${rev}`;
+        if (differs === key) return held("this workspace has changes not pushed yet");
+        const [base, files] = await Promise.all([o.api<{ files: GitFile[] }>(path(`/tree?ref=${encodeURIComponent(now.headSha)}`)), o.files()]);
+        if (revision() !== rev || !sameFiles(base.files, files)) {
+          differs = key;
+          return held("this workspace has changes not pushed yet");
+        }
+      }
+      const busyNow = busy();
+      if (busyNow) return held(busyNow);
+      const change = h.change;
+      // Asked again once the files are in hand, before the stack's record or any file changes (the project closed, a
+      // deploy started, an edit meanwhile: held, nothing changed).
+      let why: string | null = null;
+      try {
+        await pullNow(branch, h.sha, { before: async () => {
+          if ((why = busy())) throw new Error(why);
+          // (`top`: refused unless it's still its stack's top with nothing set aside, so nothing is dropped by this.)
+          if (moved && change) await post("/stack/pull-in", { change: change.id, sha: h.sha, top: true });
+          // (Closed while that was recorded: its files aren't loaded into a workspace that's gone. The record follows
+          // GitHub either way: opened again, the push is pulled as a plain one.)
+          if ((why = busy())) throw new Error(why);
+        } });
+      } catch (e) {
+        if (why) return held(why);
+        throw e;
+      }
+      o.log?.(`pulled ${branch} @ ${h.sha.slice(0, 7)} (new on GitHub)`);
+      return { status: "pulled", branch, sha: h.sha };
+    }),
     /** Changes committed to the active branch (if any), then another branch loaded. */
     switchTo: (branch: string) => serial(async () => {
       // Edits on the default branch go on a branch of their own (it takes changes only through Deploy's merge).
