@@ -117,6 +117,10 @@ test("a SQLite database from before migrations upgrades in place, data kept", as
     const acct = await store.createAccount("old@b.co");
     const { app } = await store.createApp("old", acct.id);
     await store.setSecret(app.id, "K", "v");
+    // Logins from before `kind`, by the server's names for them; a scoped token someone named the same isn't one.
+    for (const name of ["Studio (GitHub login)", "CLI (browser login)", "CI"]) await store.issueToken(acct.id, { name });
+    await store.issueToken(acct.id, { name: "Studio (GitHub login)", role: "read" });
+    await store.db.exec("ALTER TABLE tokens DROP COLUMN kind");
     await store.db.exec("DROP TABLE schema_migrations");
     await store.close();
 
@@ -125,6 +129,9 @@ test("a SQLite database from before migrations upgrades in place, data kept", as
       assert.deepEqual((await store.db.all<{ version: number }>("SELECT version FROM schema_migrations ORDER BY version")).map((r) => r.version), MIGRATIONS.map((m) => m.version));
       assert.equal((await store.appByName("old"))?.account_id, acct.id);
       assert.deepEqual(await store.secrets(app.id), { K: "v" });
+      assert.deepEqual((await store.tokens(acct.id)).map((t) => [t.name, t.role, t.kind]), [
+        ["Studio (GitHub login)", "admin", "session"], ["CLI (browser login)", "admin", "cli"], ["CI", "admin", null], ["Studio (GitHub login)", "read", null],
+      ]);
     } finally {
       await store.close();
     }

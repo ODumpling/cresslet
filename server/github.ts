@@ -1,7 +1,7 @@
 // GitHub OAuth: web flow (studio) and device flow (CLI, proxied so the client secret stays here).
 import type { Config } from "./config.ts";
 import { HttpError } from "./deploys.ts";
-import { type Account, AccountDisabledError, id, type Store } from "./store.ts";
+import { type Account, AccountDisabledError, id, type Store, type TokenKind } from "./store.ts";
 
 const SCOPE = "read:user user:email";
 const STATE_TTL = 10 * 60_000;
@@ -14,7 +14,7 @@ export type Login = { account: Account; token: string };
 export function github(cfg: Config, store: Store) {
   const gh = cfg.github!;
   const states = new Map<string, number>(); // OAuth state → expiry
-  const codes = new Map<string, { token: string; account: Account; exp: number }>(); // one-time studio codes
+  const codes = new Map<string, { accountId: string; exp: number }>(); // one-time studio codes
 
   const sweep = <V>(m: Map<string, V>, exp: (v: V) => number) => {
     const now = Date.now();
@@ -46,8 +46,8 @@ export function github(cfg: Config, store: Store) {
     return { ok: res.ok, body: await res.json().catch(() => null) as T };
   }
 
-  /** Map a GitHub access token to a Cresslet account (find, link by verified email, or create) + new token. */
-  async function login(accessToken: string, tokenName: string): Promise<Login> {
+  /** Map a GitHub access token to a Cresslet account (find, link by verified email, or create). */
+  async function accountFor(accessToken: string): Promise<Account> {
     const u = await ghApi<GithubUser>("/user", accessToken);
     if (!u.ok || !u.body?.id) throw new HttpError(502, "could not read GitHub user", "github_error");
     const user = u.body;
@@ -95,8 +95,13 @@ export function github(cfg: Config, store: Store) {
       }
     }
     if (account.disabled_at) throw new HttpError(403, "this account is disabled; ask a site admin", "account_disabled");
+    return account;
+  }
+
+  /** The login's new token. */
+  async function issue(account: Account, name: string, kind?: TokenKind): Promise<Login> {
     try {
-      return { account, token: (await store.issueToken(account.id, { name: tokenName })).token };
+      return { account, token: (await store.issueToken(account.id, { name, kind })).token };
     } catch (e) {
       if (e instanceof AccountDisabledError) throw new HttpError(403, "this account is disabled; ask a site admin", "account_disabled");
       throw e;
@@ -115,7 +120,7 @@ export function github(cfg: Config, store: Store) {
       return { state, url: `${gh.webUrl}/login/oauth/authorize?${q}` };
     },
 
-    /** Finish the web flow; returns a one-time code the studio exchanges for the token. */
+    /** Finish the web flow; returns a one-time code the studio exchanges for a token. */
     async callback(code: string, state: string, redirectUri: string): Promise<string> {
       const exp = states.get(state);
       states.delete(state);
@@ -127,18 +132,21 @@ export function github(cfg: Config, store: Store) {
         redirect_uri: redirectUri,
       });
       if (!t.access_token) throw new HttpError(400, t.error_description ?? t.error ?? "GitHub login failed", "github_error");
-      const l = await login(t.access_token, "Studio (GitHub login)");
+      const account = await accountFor(t.access_token);
       sweep(codes, (v) => v.exp);
       const once = id("lc", 16);
-      codes.set(once, { ...l, exp: Date.now() + CODE_TTL });
+      codes.set(once, { accountId: account.id, exp: Date.now() + CODE_TTL });
       return once;
     },
 
-    exchange(code: string): Login {
+    /** Spends the code. The token is made only now, so a login nobody finishes leaves none. `session`: for the studio's cookie. */
+    async exchange(code: string, session: boolean): Promise<Login> {
       const c = codes.get(code);
       codes.delete(code);
       if (!c || c.exp < Date.now()) throw new HttpError(400, "invalid or expired login code", "bad_request");
-      return c;
+      const account = await store.accountById(c.accountId);
+      if (!account) throw new HttpError(400, "invalid or expired login code", "bad_request");
+      return issue(account, "Studio (GitHub login)", session ? "session" : undefined);
     },
 
     async deviceStart() {
@@ -164,7 +172,7 @@ export function github(cfg: Config, store: Store) {
         device_code: deviceCode,
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       });
-      if (t.access_token) return login(t.access_token, "CLI (GitHub device login)");
+      if (t.access_token) return issue(await accountFor(t.access_token), "CLI (GitHub device login)", "cli");
       if (t.error === "authorization_pending") return { status: "pending" };
       if (t.error === "slow_down") return { status: "slow_down", interval: Number(t.interval) || undefined };
       const msg = t.error === "expired_token" ? "code expired, run login again"
