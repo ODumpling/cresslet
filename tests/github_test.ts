@@ -149,6 +149,9 @@ test("studio web flow: one-time code → token, account by GitHub id", withServe
   assert.equal(back.origin + back.pathname, "http://test.local/");
   const code = new URLSearchParams(back.hash.slice(1)).get("cresslet_login")!;
   assert.ok(code);
+  // No token until the studio exchanges the code: a login nobody finishes leaves none.
+  const count = async () => (await t.srv.store.db.get<{ n: number }>("SELECT count(*) AS n FROM tokens"))!.n;
+  assert.equal(Number(await count()), 0);
   const ex = await t.json("/v1/auth/exchange", { method: "POST", body: JSON.stringify({ code }) });
   assert.equal(ex.status, 200);
   assert.deepEqual(ex.body.account.email, "octo@example.com");
@@ -157,6 +160,7 @@ test("studio web flow: one-time code → token, account by GitHub id", withServe
   assert.equal(me.body.account.id, ex.body.account.id);
 
   // code is single-use
+  assert.equal(Number(await count()), 1);
   assert.equal((await t.json("/v1/auth/exchange", { method: "POST", body: JSON.stringify({ code }) })).status, 400);
 
   // second login (GitHub login renamed) → same account
@@ -202,6 +206,7 @@ test("CLI browser login: studio approves the code, the poll gets a new token onc
   assert.equal(done.body.account.id, studio.body.account.id);
   const me = await t.json("/v1/me", { headers: bearer(done.body.token) });
   assert.equal(me.body.tokenInfo.name, "CLI (browser login)");
+  assert.equal(me.body.tokenInfo.kind, "cli");
   assert.notEqual(done.body.token, studio.body.token);
   assert.equal((await poll()).body.error, "expired_token"); // single use
   assert.equal((await poll("cli_nope")).status, 400);

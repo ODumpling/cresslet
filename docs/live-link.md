@@ -163,7 +163,7 @@ The agent remembers the project it last used in each folder. When it picks a pro
 | **Take over** | another agent wants a project one is using: the tab offers to hand it over | |
 | **Forget agent** (banner, or Settings → **Connected agents**) | revokes the agent: its connections close and it needs a pairing code again, for every project | pair again |
 | `cresslet logout` | revokes the agents remembered with that login and deletes their files; revokes the login's token too if `cresslet login` created it (a token you gave it with `--token` stays valid). It never touches `CRESSLET_TOKEN` | `cresslet login`, pair again |
-| Revoke the CLI's token (Settings → **API tokens**) | revokes the agents remembered with it | |
+| Log the CLI out, or revoke the token it uses (both in Settings → **API tokens**). A CLI login unused for 90 days ends by itself | revokes the agents remembered with it | |
 
 A remembered agent unused for 90 days needs a code again.
 

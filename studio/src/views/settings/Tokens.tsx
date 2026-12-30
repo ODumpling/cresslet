@@ -1,4 +1,5 @@
-// /settings/tokens: the account's API tokens (the CLI's, CI's and agents'): the list (revoke), and a new one.
+// /settings/tokens: the account's API tokens (CI's and agents'): the list (revoke), and a new one; and its logins (browsers
+// and CLIs), each a token too.
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -16,7 +17,7 @@ import { useCreatedToken } from "./Settings.tsx";
 
 const ADMIN_ROLE = "Admin: everything, incl. secrets, domains, new apps, deleting apps";
 
-/** API tokens: the list (revoke), and a new one (role, app scope) shown once. */
+/** API tokens: the list (revoke), and a new one (role, app scope) shown once. Then the logins (log out). */
 export function SettingsTokens() {
   useView("settings", "API tokens · Settings");
   const navigate = useNavigate();
@@ -34,6 +35,7 @@ export function SettingsTokens() {
   const [error, setError] = useState("");
   const { secret: created, keep: setCreated, creating: busy, setCreating: setBusy } = useCreatedToken();
   const title = useRef<HTMLHeadingElement>(null);
+  const loginsTitle = useRef<HTMLHeadingElement>(null);
   const appsBox = useRef<HTMLDivElement>(null);
   const newValue = useRef<HTMLInputElement>(null);
   const createBtn = useRef<HTMLButtonElement>(null);
@@ -44,24 +46,25 @@ export function SettingsTokens() {
 
   async function revoke(t: API.Token) {
     const msg = t.current
-      ? `Revoke "${t.name}"? This browser's session uses it, so you'll be logged out.`
+      ? `${t.kind ? "Log out" : "Revoke"} "${t.name}"? This browser's session uses it, so you'll be logged out.`
+      : t.kind ? `Log out "${t.name}"? It will have to log in again.`
       : `Revoke "${t.name}"? Anything using it stops working.`;
     if (!confirm(msg)) return;
     const sent = auth.user;
     try {
       await api(`/v1/me/tokens/${encodeURIComponent(t.id)}`, { method: "DELETE" });
     } catch (e) {
-      toast(`Could not revoke: ${errorMessage(e)}`);
+      toast(`Could not ${t.kind ? "log out" : "revoke"}: ${errorMessage(e)}`);
       return;
     }
     // It was this session's (nothing more to end on the server), unless another tab logged in as someone else since.
     if (t.current && sessionEnded(sent)) {
       void navigate({ to: "/" });
-      toast("Token revoked. You're logged out.");
+      toast(t.kind ? "You're logged out." : "Token revoked. You're logged out.");
       return;
     }
-    toast(`Revoked ${t.name}`);
-    if (await tokens.reload()) refocus(title.current); // the Revoke button is gone with its row
+    toast(`${t.kind ? "Logged out" : "Revoked"} ${t.name}`);
+    if (await tokens.reload()) refocus((t.kind ? loginsTitle : title).current); // the row's button is gone with it
   }
 
   async function create(e: FormEvent) {
@@ -112,7 +115,21 @@ export function SettingsTokens() {
     }
   }
 
+  const row = (t: API.Token) => (
+    <li className="list-row" key={t.id}>
+      <div className="tok">
+        <strong>{t.name}{t.current ? <span className="badge">this browser</span> : null}</strong>
+        {t.kind ? null : <span className="meta">{`${t.role} · ${t.apps ? (t.apps.join(", ") || "no apps left") : "all apps"}`}</span>}
+      </div>
+      <span className="meta">{`created ${when(t.createdAt)} · last used ${when(t.lastUsedAt)}`}</span>
+      <button className="btn sm danger" type="button" aria-label={`${t.kind ? "Log out" : "Revoke"} ${t.name}`} id={`revoke-${t.id}`} onClick={() => void revoke(t)}>{t.kind ? "Log out" : "Revoke"}</button>
+    </li>
+  );
+  const named = tokens.data?.filter((t) => !t.kind);
+  const logins = tokens.data?.filter((t) => t.kind);
+
   return (
+    <>
     <section className="block" aria-labelledby="tokens-title">
       <div className="block-head">
         <h2 id="tokens-title" tabIndex={-1} ref={title}>API tokens</h2>
@@ -120,18 +137,9 @@ export function SettingsTokens() {
       </div>
       <ul className="list" id="tokens" aria-labelledby="tokens-title">
         {tokens.error ? <li className="list-row error">Could not load tokens: {tokens.error.message}</li>
-          : !tokens.data ? null
-          : !tokens.data.length ? <li className="list-row muted">No tokens yet.</li>
-          : tokens.data.map((t) => (
-            <li className="list-row" key={t.id}>
-              <div className="tok">
-                <strong>{t.name}{t.current ? <span className="badge">this browser</span> : null}</strong>
-                <span className="meta">{`${t.role} · ${t.apps ? (t.apps.join(", ") || "no apps left") : "all apps"}`}</span>
-              </div>
-              <span className="meta">{`created ${when(t.createdAt)} · last used ${when(t.lastUsedAt)}`}</span>
-              <button className="btn sm danger" type="button" aria-label={`Revoke ${t.name}`} id={`revoke-${t.id}`} onClick={() => void revoke(t)}>Revoke</button>
-            </li>
-          ))}
+          : !named ? null
+          : !named.length ? <li className="list-row muted">No tokens yet.</li>
+          : named.map(row)}
       </ul>
       <div id="token-new" className="panel callout token-new" hidden={!created} role="region" aria-labelledby="token-new-heading">
         <p id="token-new-heading"><strong id="token-new-name">{created?.name}</strong>: copy it now, you won't see it again.</p>
@@ -181,5 +189,15 @@ export function SettingsTokens() {
         <div className="row start"><button className="btn primary" id="token-create" type="submit" ref={createBtn} disabled={busy}>Create token</button></div>
       </form>
     </section>
+    {logins?.length ? (
+      <section className="block" aria-labelledby="logins-title">
+        <div className="block-head">
+          <h2 id="logins-title" tabIndex={-1} ref={loginsTitle}>Logins</h2>
+          <p className="muted small">Browsers and CLIs logged in to your account, with full access. A browser unused for 30 days is logged out, a CLI after 90.</p>
+        </div>
+        <ul className="list" id="logins" aria-labelledby="logins-title">{logins.map(row)}</ul>
+      </section>
+    ) : null}
+    </>
   );
 }

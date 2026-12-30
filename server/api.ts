@@ -255,7 +255,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
   // own pages sent (`fromStudio`). The studio names the account it shows (`x-cresslet-user`): a cookie for another
   // one (another tab logged in meanwhile) doesn't act for it.
   const SESSION_COOKIE = sessionCookie(cfg);
-  const SESSION_MAX_AGE = 400 * 86_400; // browsers' cap; the token itself lasts until logout or revocation
+  const SESSION_MAX_AGE = 400 * 86_400; // browsers' cap; the token itself lasts until logout, revocation or LOGIN_IDLE_MS unused
   const USER_HEADER = "x-cresslet-user";
   /**
    * Sent by a studio page (this origin), not another site or an app under the domain. Without Fetch Metadata (only
@@ -267,17 +267,23 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
     const origin = c.req.header("origin");
     return origin ? origin === rootUrl(cfg) : c.req.header(USER_HEADER) !== undefined;
   };
-  const setSession = (c: Context<Env>, token: string) =>
+  /**
+   * Puts the token in the session cookie, and revokes the one it replaces: nothing else holds it. Whoever's it was
+   * (`x-cresslet-user` may name another account than the cookie's: another tab logged in meanwhile).
+   */
+  const setSession = async (c: Context<Env>, token: string) => {
+    const was = sessionCookieValue(cfg, c.req.header("cookie"));
+    const old = was?.startsWith("clv_acct_") && was !== token ? await store.useToken(was) : undefined;
+    if (old) await store.revokeToken(old.token.account_id, old.token.id);
     setCookie(c, SESSION_COOKIE, token, { path: "/", httpOnly: true, secure: cfg.scheme === "https", sameSite: "Strict", maxAge: SESSION_MAX_AGE });
+  };
   /**
    * Logged in from the studio: the token goes in the session cookie, never to the page (the session it replaces is
    * revoked). Anyone else gets the token.
    */
   const loggedIn = async (c: Context<Env>, account: Account, token: string) => {
     if (!fromStudio(c)) return c.json({ account: accountView(account), token });
-    const was = c.get("session") ? c.get("token") : undefined;
-    if (was) await store.revokeToken(was.account_id, was.id);
-    setSession(c, token);
+    await setSession(c, token);
     return c.json({ account: accountView(account) });
   };
 
@@ -432,6 +438,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
     return {
       id: t.id,
       name: t.name,
+      kind: t.kind,
       role: t.role,
       // Names of the apps it's limited to (deleted apps drop out), or null = every app.
       apps: ids ? (await Promise.all(ids.map((x) => store.appById(x)))).map((x) => x?.name).filter((n): n is string => !!n) : null,
@@ -651,7 +658,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
     if (!fromStudio(c)) throw new HttpError(403, "only the studio can start a session", "forbidden");
     const a = accountWide(c, "admin");
     if (!c.get("bearer")?.startsWith("clv_acct_")) throw new HttpError(403, "only an account token can be a session", "forbidden");
-    setSession(c, c.get("bearer")!);
+    await setSession(c, c.get("bearer")!);
     return c.json({ account: accountView(a) });
   });
 
@@ -690,7 +697,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
       if (!await verifyPassword(password, hash) || !account || !hash) throw wrong();
       try {
         // Only while it still has that password (not dropped by a GitHub link meanwhile).
-        const { token } = await store.issueToken(account.id, { name: "Studio (password login)", passwordHash: account.password_hash! });
+        const { token } = await store.issueToken(account.id, { name: "Studio (password login)", kind: fromStudio(c) ? "session" : undefined, passwordHash: account.password_hash! });
         return loggedIn(c, account, token);
       } catch (e) {
         if (e instanceof AccountDisabledError) throw new HttpError(403, "this account is disabled; ask a site admin", "account_disabled");
@@ -727,7 +734,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
       const account = await store.acceptAccountInvite(a, await hashPassword(input.password as string));
       if (!account) throw badInvite();
       try {
-        const { token } = await store.issueToken(account.id, { name: "Studio (password login)", passwordHash: account.password_hash! });
+        const { token } = await store.issueToken(account.id, { name: "Studio (password login)", kind: fromStudio(c) ? "session" : undefined, passwordHash: account.password_hash! });
         console.log(`cresslet: ${account.email} accepted their invite`);
         return loggedIn(c, account, token);
       } catch (e) {
@@ -809,7 +816,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
 
     app.post("/auth/exchange", async (c) => {
       const { code } = await body<{ code?: unknown } | null>(c) ?? {};
-      const l = gh.exchange(String(code ?? ""));
+      const l = await gh.exchange(String(code ?? ""), fromStudio(c));
       return loggedIn(c, l.account, l.token);
     });
 

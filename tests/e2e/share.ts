@@ -84,7 +84,7 @@ try {
   await i.goto(base + "/");
   await (await menuOf(i)).getByRole("button", { name: `Leave ${app}` }).click();
   await i.getByText(`You left ${app}`).waitFor();
-  assert(!(await i.locator("#apps .app-row", { hasText: app }).count()), "app gone after leaving");
+  await i.locator("#apps .app-row", { hasText: app }).waitFor({ state: "detached" }); // the list loads again after the toast
   console.log("viewer left");
 
   // Reflow: no horizontal page scroll at 320 CSS px on the Share page.

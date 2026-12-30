@@ -41,8 +41,8 @@ Creating apps and managing tokens (`/v1/me/tokens`, `/v1/me/token`) need `admin`
 |---|---|---|
 | GET | `/v1` | server info, limits, app URL template, `customDomains` (whether apps can add custom domains), `auth: {github, password, cli}` (`password`: email + password login; `cli`: the browser login below), `ai: {credits, monthlyCredits}` ([AI credits](#ai-credits)), `git: {github}` ([source control](#source-control)) |
 | POST | `/v1/accounts` | **admin token only**: `{email, password?}` → `{account, token}`. Pre-create an account (GitHub login with that verified email links to it, and drops a password set here). `password` (8-256 characters; password login on): sets its password, also how the operator resets one. 409 `account_disabled` for a disabled account's email |
-| GET | `/v1/me` | `{account: {id, email, github, role, password}, tokenInfo}` (`github` = login or null; `role` = `"SiteAdmin"` or null; `password`: it has one); `tokenInfo: {id, name, role, apps, createdAt, lastUsedAt}` for the calling token (any scope) |
-| GET | `/v1/me/tokens` | `{tokens: [{id, name, role, apps, createdAt, lastUsedAt, current}]}`; never the secret |
+| GET | `/v1/me` | `{account: {id, email, github, role, password}, tokenInfo}` (`github` = login or null; `role` = `"SiteAdmin"` or null; `password`: it has one); `tokenInfo: {id, name, kind, role, apps, createdAt, lastUsedAt}` for the calling token (any scope) |
+| GET | `/v1/me/tokens` | `{tokens: [{id, name, kind, role, apps, createdAt, lastUsedAt, current}]}`; never the secret. `kind`: `session` (a browser's login), `cli` (the CLI's) or null (created by name, or by the operator). A login ends by itself when unused: a `session` after 30 days, a `cli` after 90. Others stay until revoked |
 | POST | `/v1/me/tokens` | `{name, role?: read\|deploy\|admin (default admin), apps?: ["name", …] \| null}` → `{token, info}` (201). The secret is only in this response. Scoped tokens start `clv_scoped_` |
 | DELETE | `/v1/me/tokens/:id` | revoke one token |
 | POST | `/v1/me/token/revoke` | any token: revokes the calling token itself → `{revoked: id}` (`cresslet logout` of a browser-login token). Its remembered Live Link agents go with it |
@@ -56,7 +56,7 @@ Creating apps and managing tokens (`/v1/me/tokens`, `/v1/me/token`) need `admin`
 | PUT | `/v1/me/password` | password login on, full-access token: `{password, currentPassword?}` → `{account}`. Sets the password (8-256 characters); changing one needs `currentPassword` (403 `wrong_password`; 10 tries per account per 10 min). 409 `conflict` if the password or the calling token changed meanwhile. Other tokens stay valid: revoke them to end other sessions |
 | DELETE | `/v1/me/password` | password login on, full-access token: `{currentPassword}` → `{account}`: removes the password (403 `wrong_password`, 409 as above) |
 | GET | `/v1/auth/github` | browser: GitHub web flow → redirects to `/#cresslet_login=<code>` (or `#cresslet_login_error=…`) |
-| POST | `/v1/auth/exchange` | `{code}` (one-time, 60s) → `{account, token}` (from the studio's origin: the session cookie, and `{account}`) |
+| POST | `/v1/auth/exchange` | `{code}` (one-time, 60s) → `{account, token}` (from the studio's origin: the session cookie, and `{account}`). The token is made here, not at the callback: an unfinished login leaves none |
 | POST | `/v1/auth/session` | studio's origin only (else 403): a full-access account token as the bearer → `{account}`, and that token becomes the session cookie (a studio logged in before session cookies, its token in localStorage) |
 | POST | `/v1/auth/logout` | studio's origin only (else 403): revokes the session's token → `{loggedOut: true}`. The cookie stays (a login in another tab may have replaced it meanwhile): revoked, it no longer counts, and the next login replaces it |
 | POST | `/v1/auth/github/device` | CLI/agents: → `{deviceCode, userCode, verificationUri, expiresIn, interval}` |

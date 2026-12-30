@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "../server/main.ts";
 import { loadConfig } from "../server/config.ts";
-import { sha256 } from "../server/store.ts";
+import { LOGIN_IDLE_MS, sha256, type TokenKind } from "../server/store.ts";
 
 async function setup(dataDir?: string, adminToken = "adm") {
   dataDir ??= await mkdtemp(join(tmpdir(), "cresslet-tok-"));
@@ -37,7 +37,7 @@ test("named tokens: create, list (no secrets), last used, revoke one", async () 
     assert.match(made.body.token, /^clv_acct_/);
     assert.deepEqual(
       { ...made.body.info, id: undefined, createdAt: undefined },
-      { id: undefined, name: "CI", role: "admin", apps: null, createdAt: undefined, lastUsedAt: null },
+      { id: undefined, name: "CI", kind: null, role: "admin", apps: null, createdAt: undefined, lastUsedAt: null },
     );
     const ci = made.body.token;
     const me = (await t.json("/v1/me", { headers: t.bearer(ci) })).body;
@@ -253,5 +253,50 @@ test("tokens from before named tokens keep full access", { skip: onPostgres }, a
     }
   } finally {
     await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("logins unused for too long end; named tokens stay", async () => {
+  const t = await setup();
+  try {
+    const { store } = t.srv;
+    const named = await t.account("a@b.co");
+    const acct = (await t.json("/v1/me", { headers: t.bearer(named) })).body.account.id as string;
+    const login = (kind: TokenKind, name: string) => store.issueToken(acct, { name, kind });
+    const idle = async (tokenId: string, ms: number, used = true) => {
+      const at = Date.now() - ms;
+      await store.db.run("UPDATE tokens SET created_at = ?, last_used_at = ? WHERE id = ?", at, used ? at : null, tokenId);
+    };
+    const status = async (token: string) => (await t.json("/v1/me", { headers: t.bearer(token) })).status;
+    const MIN = 60_000;
+
+    for (const kind of ["session", "cli"] as const) {
+      const old = await login(kind, `old ${kind}`), never = await login(kind, `never used ${kind}`), recent = await login(kind, `recent ${kind}`);
+      await idle(old.info.id, LOGIN_IDLE_MS[kind] + MIN);
+      await idle(never.info.id, LOGIN_IDLE_MS[kind] + MIN, false);
+      await idle(recent.info.id, LOGIN_IDLE_MS[kind] - MIN);
+      // Refused at once, before the pruning gets to it, and a try doesn't bring it back.
+      assert.equal(await status(old.token), 401);
+      assert.equal(await status(old.token), 401);
+      assert.equal(await status(never.token), 401);
+      assert.equal(await store.tokenLive(acct, old.info.id), false);
+      assert.equal(await store.tokenLive(acct, recent.info.id), true);
+      assert.equal(await status(recent.token), 200); // and its use keeps it going
+    }
+    const root = (await store.tokens(acct)).find((x) => x.name === "Operator-issued")!;
+    await idle(root.id, 1000 * 86_400_000);
+
+    const revoked: string[] = [];
+    store.events.on("tokens-revoked", (_: string, ids: string[]) => revoked.push(...ids));
+    await store.pruneLogins();
+    assert.equal(revoked.length, 4); // Live Link closes their connections
+    const left = await store.db.all<{ name: string }>("SELECT name FROM tokens WHERE account_id = ? ORDER BY name", acct);
+    assert.deepEqual(left.map((x) => x.name), ["Operator-issued", "recent cli", "recent session"]);
+    const list = (await t.json("/v1/me/tokens", { headers: t.bearer(named) })).body.tokens;
+    assert.deepEqual(Object.fromEntries(list.map((x: { name: string; kind: string | null }) => [x.name, x.kind])),
+      { "Operator-issued": null, "recent session": "session", "recent cli": "cli" });
+  } finally {
+    await t.srv.close();
+    await rm(t.dataDir, { recursive: true, force: true });
   }
 });

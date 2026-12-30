@@ -416,6 +416,22 @@ async function pageInvitesGranted(db: Db) {
   await db.run(`DELETE FROM invites WHERE id IN (SELECT i.id ${match})`);
 }
 
+/**
+ * What a token is for (Store TokenKind): `session` (a browser's login) and `cli` (the CLI's) end by themselves when
+ * unused; null: created by name in Settings (or the operator's), kept until revoked. Logins from before this are told
+ * by the names the server gave them. An older server ignores it (its logins look like named tokens).
+ */
+async function tokenKind(db: Db) {
+  if (db.dialect === "postgres") await db.exec("ALTER TABLE tokens ADD COLUMN IF NOT EXISTS kind TEXT");
+  else if (!(await cols(db, "tokens")).includes("kind")) await db.exec("ALTER TABLE tokens ADD COLUMN kind TEXT");
+  await db.exec(`
+    UPDATE tokens SET kind = 'session' WHERE kind IS NULL AND role = 'admin' AND apps IS NULL
+      AND name IN ('Studio (GitHub login)', 'Studio (password login)');
+    UPDATE tokens SET kind = 'cli' WHERE kind IS NULL AND role = 'admin' AND apps IS NULL
+      AND name IN ('CLI (browser login)', 'CLI (GitHub device login)');
+  `);
+}
+
 /** Names site admins keep new apps and artifacts from taking (server/names.ts). An older server ignores them. */
 async function restrictedNames(db: Db) {
   const pg = db.dialect === "postgres";
@@ -454,6 +470,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 13, name: "environments", up: environments },
   { version: 14, name: "invite_links", up: inviteLinks },
   { version: 15, name: "page_invites_granted", up: pageInvitesGranted },
+  { version: 16, name: "token_kind", up: tokenKind },
   { version: 17, name: "restricted_names", up: restrictedNames },
   { version: 18, name: "app_listing", up: appListing },
 ];
