@@ -4,6 +4,7 @@
 // Run with the server up (CRESSLET_ADMIN_TOKEN=e2e-admin npm run dev): cd tests/e2e && npm i && node history.ts [outdir]
 import { chromium } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const out = process.argv[2] ?? ".";
 const acct = await (await fetch(base + "/v1/accounts", {
@@ -53,7 +54,7 @@ const fail = (m: string): never => { throw new Error(m); };
 const titles = () => page.locator("#history-list .history-title").allInnerTexts();
 try {
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.waitForURL(/\/p\//);
   const frame = page.frameLocator("#preview");
   await frame.getByRole("heading", { name: "Todos" }).waitFor({ timeout: 120000 });

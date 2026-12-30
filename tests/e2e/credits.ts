@@ -7,6 +7,7 @@
 import { createServer } from "node:http";
 import { chromium } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const admin = process.env.CRESSLET_ADMIN_TOKEN ?? "e2e-admin";
 const out = process.argv[2] ?? ".";
@@ -43,7 +44,7 @@ page.on("pageerror", (e) => logs.push(`[pageerror] ${e.message}`));
 try {
   // Logged out: the builder offers a login (credits) or an own key.
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.waitForURL(/\/p\//);
   await page.locator("#builder-login").waitFor();
   if (!(await page.getByLabel("Anthropic API key").isVisible())) fail("own key not offered next to the login");

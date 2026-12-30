@@ -5,6 +5,7 @@
 //   cd tests/e2e && npm i && npx playwright install chromium && node start.ts [screenshot dir]
 import { chromium, type FrameLocator, type Page } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const shots = process.argv[2] ?? ".";
 // Every app belongs to an account: log the studio in as a fresh one (operator-issued; CRESSLET_ADMIN_TOKEN on the server).
@@ -54,7 +55,7 @@ async function signUpAndTodo(f: Page | FrameLocator, reload: () => Promise<unkno
 
 try {
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /tanstack-start/ }).click();
+  await newProject(page, "tanstack-start");
   await page.waitForURL(/\/p\//);
   // The Database view, open from the start: the app's tables are listed as soon as its first request (the preview's
   // page load) has made them, before anyone signs up (the view relists on the app's writes).

@@ -4,6 +4,7 @@
 //   cd tests/e2e && npm i && npx playwright install chromium && CRESSLET_ADMIN_TOKEN=e2e-admin node studio.ts
 import { chromium } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const admin = process.env.CRESSLET_ADMIN_TOKEN ?? "e2e-admin";
 /** An operator-issued account (every app belongs to one). */
@@ -20,7 +21,7 @@ page.on("console", (m) => logs.push(`[${m.type()}] ${m.text()}`));
 page.on("pageerror", (e) => logs.push(`[pageerror] ${e.message}`));
 try {
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.waitForURL(/\/p\//);
   const frame = page.frameLocator("#preview");
   await frame.getByRole("heading", { name: "Todos" }).waitFor({ timeout: 120000 });

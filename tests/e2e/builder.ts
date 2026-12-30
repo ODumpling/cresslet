@@ -4,6 +4,7 @@
 // Run with the server up (CRESSLET_ADMIN_TOKEN=e2e-admin npm run dev): cd tests/e2e && npm i && node builder.ts [outdir]
 import { chromium } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const out = process.argv[2] ?? ".";
 // Every app belongs to an account: log the studio in as a fresh one (operator-issued; CRESSLET_ADMIN_TOKEN on the server).
@@ -68,7 +69,7 @@ await page.route("https://api.anthropic.com/**", async (route) => {
 const fail = (m: string): never => { throw new Error(m); };
 try {
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.waitForURL(/\/p\//);
   const frame = page.frameLocator("#preview");
   await frame.getByRole("heading", { name: "Todos" }).waitFor({ timeout: 120000 });

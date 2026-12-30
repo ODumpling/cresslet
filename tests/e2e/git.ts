@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { createServer } from "../../server/main.ts";
 import { loadConfig } from "../../server/config.ts";
 import { fakeGithub } from "../fake_github.ts";
+import { newProject } from "./new-project.ts";
 
 const out = process.argv[2] ?? ".";
 const PORT = Number(process.env.E2E_PORT ?? 8797);
@@ -94,7 +95,7 @@ const deployLog = () => page.locator("#deploy-log").textContent();
 
 try {
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.waitForURL(/\/p\//);
   await page.frameLocator("#preview").getByRole("heading", { name: "Todos" }).waitFor({ timeout: 180000 });
   console.log("preview rendered");
@@ -422,7 +423,7 @@ try {
 
   // A project never deployed: its address reserved (nothing live), then a repository linked.
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /vanilla/ }).click();
+  await newProject(page, "vanilla");
   await page.waitForURL(/\/p\//);
   await page.locator("#git-btn", { hasText: "Connect Git" }).click({ timeout: 180000 });
   await page.locator("#git-reserve").click();

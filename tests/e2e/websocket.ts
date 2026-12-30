@@ -4,6 +4,7 @@
 // Run: start the server (npm run dev), then: cd tests/e2e && node websocket.ts [screenshot dir]
 import { chromium } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const assert = (ok: unknown, msg: string) => { if (!ok) throw new Error(msg); };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -85,7 +86,7 @@ const editServer = async (text: string, append = false) => {
 const boot = async () => (await (await frame()).evaluate(() => fetch("/api/boot").then((r) => r.json()))).boot;
 try {
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /vanilla/i }).click();
+  await newProject(page, "vanilla");
   await page.waitForURL(/\/p\//);
   await page.frameLocator("#preview").getByRole("heading", { name: "Hello from Cresslet" }).waitFor({ timeout: 120000 });
   await page.getByRole("button", { name: "Terminal", exact: true }).click(); // the drawer: dev server output

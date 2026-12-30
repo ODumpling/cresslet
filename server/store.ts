@@ -129,7 +129,17 @@ export interface Deploy {
   env?: string | null;
   /** When it last became production's deploy by a promotion (a staging deploy). */
   promoted_at?: number | null;
+  /** The framework its source uses (server/framework.ts); "" if none we know, null if nobody looked yet. */
+  framework?: string | null;
 }
+
+/** An app in an account's list (Store.appsFor). */
+export type ListedApp = App & {
+  access: AppAccess;
+  /** Its current deploy's (see Deploy). */
+  framework: string | null;
+  shared_by: { email: string; github_login: string | null } | null;
+};
 
 /** Source control providers (server/git.ts). */
 export const GIT_PROVIDERS = ["github"] as const;
@@ -1067,21 +1077,29 @@ export class Store implements RateHits {
       accountId, kind,
     );
   }
-  /** Live apps (or pages) the account owns, collaborates on or reaches through an organization, with its access to each. */
-  async appsFor(accountId: string, kind: AppKind = "app"): Promise<(App & { access: AppAccess })[]> {
-    const rows = await this.db.all<App & { collab: Access | null; org_role: OrgRole | null }>(
-      `SELECT a.*, c.role AS collab, m.role AS org_role
+  /**
+   * Live apps (or pages) the account owns, collaborates on or reaches through an organization, with its access to each,
+   * the framework of the deploy it serves, and who shared it with the account (a collaborator's inviter, if known).
+   */
+  async appsFor(accountId: string, kind: AppKind = "app"): Promise<ListedApp[]> {
+    const rows = await this.db.all<Omit<ListedApp, "access" | "shared_by"> & {
+      collab: Access | null; org_role: OrgRole | null; by_email: string | null; by_github: string | null;
+    }>(
+      `SELECT a.*, c.role AS collab, m.role AS org_role, d.framework AS framework,
+         COALESCE(b.disabled_email, b.email) AS by_email, b.github_login AS by_github
        FROM apps a LEFT JOIN collaborators c ON c.app_id = a.id AND c.account_id = ?
+       LEFT JOIN accounts b ON b.id = c.invited_by
+       LEFT JOIN deploys d ON d.id = a.current_deploy_id
        LEFT JOIN org_members m ON m.org_id = a.org_id AND m.account_id = ?
        WHERE a.deleted_at IS NULL AND a.kind = ?
          AND ((a.org_id IS NULL AND a.account_id = ?) OR c.account_id IS NOT NULL OR m.account_id IS NOT NULL)
        ORDER BY a.updated_at DESC`,
       accountId, accountId, kind, accountId,
     );
-    return rows.map(({ collab, org_role, ...a }) => {
+    return rows.map(({ collab, org_role, by_email, by_github, ...a }) => {
       const own: AppAccess | undefined = !a.org_id && a.account_id === accountId ? "owner"
         : org_role === "admin" ? "owner" : org_role === "member" ? "admin" : undefined;
-      return { ...a, access: maxAccess(own, collab ?? undefined)! };
+      return { ...a, access: maxAccess(own, collab ?? undefined)!, shared_by: by_email === null ? null : { email: by_email, github_login: by_github } };
     });
   }
   async checkDeployKey(appId: string, key: string): Promise<boolean> {
@@ -1253,7 +1271,7 @@ export class Store implements RateHits {
   acceptInvite(inv: Invite, accountId: string): Promise<boolean> {
     return this.serialized(inviteLock(inv.app_id), async () => {
       if (!(await this.db.run("DELETE FROM invites WHERE id = ?", inv.id)).changes) return false;
-      await this.#addCollaborator(inv.app_id, accountId, inv.role);
+      await this.#addCollaborator(inv.app_id, accountId, inv.role, inv.invited_by);
       return true;
     });
   }
@@ -1261,9 +1279,9 @@ export class Store implements RateHits {
    * Shares an artifact with an existing account straight away (no invite to accept): it becomes a collaborator
    * with `role`, replacing any pending invite for `email`. The caller holds the app's invite lock.
    */
-  async grantUnderInviteLock(appId: string, accountId: string, email: string, role: Access) {
+  async grantUnderInviteLock(appId: string, accountId: string, email: string, role: Access, invitedBy: string | null = null) {
     await this.db.run("DELETE FROM invites WHERE app_id = ? AND email = ?", appId, email.toLowerCase());
-    await this.#addCollaborator(appId, accountId, role);
+    await this.#addCollaborator(appId, accountId, role, invitedBy);
   }
   /**
    * Turns the pending artifact invites to this account's email into access (artifacts need no accepting: an
@@ -1280,13 +1298,13 @@ export class Store implements RateHits {
     for (const inv of invs) await this.acceptInvite(inv, accountId);
   }
   /** Adds or updates a collaborator, unless the account owns the app itself. */
-  async #addCollaborator(appId: string, accountId: string, role: Access) {
+  async #addCollaborator(appId: string, accountId: string, role: Access, invitedBy: string | null) {
     await this.db.run(
-      `INSERT INTO collaborators (app_id, account_id, role, created_at)
-       SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS BIGINT)
+      `INSERT INTO collaborators (app_id, account_id, role, created_at, invited_by)
+       SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS BIGINT), CAST(? AS TEXT)
        WHERE NOT EXISTS (SELECT 1 FROM apps WHERE id = ? AND account_id = ? AND org_id IS NULL)
-       ON CONFLICT (app_id, account_id) DO UPDATE SET role = excluded.role`,
-      appId, accountId, role, Date.now(), appId, accountId,
+       ON CONFLICT (app_id, account_id) DO UPDATE SET role = excluded.role, invited_by = excluded.invited_by`,
+      appId, accountId, role, Date.now(), invitedBy, appId, accountId,
     );
   }
   async declineInvite(inviteId: string) {
@@ -1422,10 +1440,10 @@ export class Store implements RateHits {
   // ---- deploys
   async addDeploy(d: Deploy) {
     await this.db.run(
-      `INSERT INTO deploys (id, app_id, created_at, bytes, file_count, has_server, source, git_sha, git_branch, git_repo, env)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO deploys (id, app_id, created_at, bytes, file_count, has_server, source, git_sha, git_branch, git_repo, env, framework)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       d.id, d.app_id, d.created_at, d.bytes, d.file_count, d.has_server, d.source,
-      d.git_sha ?? null, d.git_branch ?? null, d.git_repo ?? null, d.env ?? null,
+      d.git_sha ?? null, d.git_branch ?? null, d.git_repo ?? null, d.env ?? null, d.framework ?? null,
     );
   }
   /**
@@ -1444,6 +1462,9 @@ export class Store implements RateHits {
       await this.db.run("UPDATE deploys SET promoted_at = ? WHERE id = ? AND app_id = ?", Date.now(), deployId, appId);
       await this.setCurrentDeploy(appId, deployId, config);
     });
+  }
+  setDeployFramework(deployId: string, framework: string) {
+    return this.db.run("UPDATE deploys SET framework = ? WHERE id = ?", framework, deployId);
   }
   setDeployTag(deployId: string, tag: string) {
     return this.db.run("UPDATE deploys SET git_tag = ? WHERE id = ?", tag, deployId);

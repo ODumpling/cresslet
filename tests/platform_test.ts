@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createServer } from "../server/main.ts";
 import { type Config, loadConfig } from "../server/config.ts";
 import "./studio-imports.ts"; // studio modules' ./x.js imports → x.ts
+import { frameworkOf } from "../server/framework.ts";
 import { makeLegacyAnonymous, ownerAuth } from "./owner.ts";
 
 const SERVER = `
@@ -278,6 +279,42 @@ test("templates are served", withServer(async (t) => {
   for (const p of ["vite.config.ts", "src/routes/__root.tsx", "src/routeTree.gen.ts", "src/server/auth.server.ts", "src/server/schema.ts", "drizzle.config.ts", "drizzle/migrations.js", "drizzle/0000_init.sql", "drizzle/meta/_journal.json", ".gitignore", "AGENTS.md"]) {
     assert.ok(files.some((f) => f.path === p), `tanstack-start: missing ${p}`);
   }
+}));
+
+test("GET /v1/apps names each app's framework, from the source of the deploy it serves", withServer(async (t) => {
+  const auth = t.auth;
+  const deploy = (app: string, pkg: string | null) => t.json("/v1/deploys", {
+    method: "POST", headers: auth,
+    body: JSON.stringify({ app, files: [{ path: "index.html", data: app }], ...(pkg === null ? {} : { sources: [{ path: "package.json", data: pkg }] }) }),
+  });
+  const deps = (...names: string[]) => JSON.stringify({ dependencies: Object.fromEntries(names.map((n) => [n, "*"])) });
+  const cases: [string, string | null, string | null][] = [
+    ["f-react", deps("react", "react-dom"), "react"],
+    ["f-start", deps("react", "@tanstack/react-start"), "tanstack-start"],
+    ["f-astro", deps("astro", "react"), "astro"],
+    ["f-svelte", JSON.stringify({ devDependencies: { svelte: "5" } }), "svelte"],
+    ["f-vue", deps("vue"), "vue"],
+    ["f-vanilla", JSON.stringify({ devDependencies: { cresslet: "*" } }), "vanilla"],
+    ["f-other", deps("solid-js"), null],
+    ["f-broken", "{nope", null],
+    ["f-null", "null", null],
+    ["f-none", null, null],
+  ];
+  for (const [app, pkg] of cases) assert.equal((await deploy(app, pkg)).status, 201, app);
+  const list = async () => Object.fromEntries((await t.json("/v1/apps", { headers: auth })).body.apps.map((a: { name: string; framework: string | null }) => [a.name, a.framework]));
+  assert.deepEqual(await list(), Object.fromEntries(cases.map(([app, , f]) => [app, f])));
+  // The templates themselves are recognised.
+  for (const name of ["react", "svelte", "vue", "vanilla", "tanstack-start", "astro"]) {
+    const files = (await t.json(`/v1/templates/${name}`)).body.files as { path: string; data: string }[];
+    assert.equal(frameworkOf(files.find((f) => f.path === "package.json")!.data), name);
+  }
+  // Deployed before frameworks were recorded: found in the stored source, and recorded then.
+  await t.srv.store.db.run("UPDATE deploys SET framework = NULL");
+  assert.equal((await list())["f-vue"], "vue");
+  assert.equal((await t.srv.store.db.all("SELECT id FROM deploys WHERE framework IS NULL")).length, 0);
+  // Another framework: the next deploy says so.
+  await deploy("f-react", deps("vue"));
+  assert.equal((await list())["f-react"], "vue");
 }));
 
 test("studio is cross-origin isolated", withServer(async (t) => {

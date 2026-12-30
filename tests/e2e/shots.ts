@@ -1,6 +1,7 @@
 // Screenshots of every studio view, dark and light, desktop and phone (visual check for UI changes).
 // Run with the server up (CRESSLET_ADMIN_TOKEN=e2e-admin CRESSLET_SITE_ADMINS=admin@example.com npm run dev): node shots.ts <outdir>
 import { chromium } from "@playwright/test";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const out = process.argv[2] ?? ".";
 const call = async (path: string, token: string, body?: object) => (await fetch(base + path, {
@@ -28,7 +29,7 @@ for (const scheme of ["dark", "light"] as const) {
 for (const [scheme, size, vp] of [["dark", { width: 1440, height: 900 }, "desktop"], ["light", { width: 1440, height: 900 }, "desktop"], ["dark", { width: 390, height: 844 }, "phone"]] as const) {
   const page = await browser.newPage({ viewport: size, colorScheme: scheme });
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.frameLocator("#preview").getByRole("heading", { name: "Todos" }).waitFor({ timeout: 120000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${out}/workspace-${scheme}-${vp}.png` });

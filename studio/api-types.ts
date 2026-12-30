@@ -99,6 +99,12 @@ export interface AppSummary {
   url: string;
   access: Access;
   org?: OrgRef | null;
+  /** Null: an app with nothing deployed yet (its address is reserved). */
+  currentDeployId?: string | null;
+  /** The live deploy's framework, named as its template (`react`, `astro`…); null when unknown. */
+  framework?: string | null;
+  /** Who invited you (a collaborator); null for your own and your organizations' apps, or when it isn't known. */
+  sharedBy?: Owner | null;
   updatedAt: string;
 }
 

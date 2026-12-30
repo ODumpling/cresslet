@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import type * as API from "../../../api-types.ts";
 import { api, errorMessage } from "../../lib/api.ts";
+import { byName } from "../../lib/apps.ts";
 import { ago, bareUrl, fmtBytes, ownerText } from "../../lib/format.ts";
 import { useView } from "../../lib/hooks.ts";
 import { toast } from "../../lib/toast.tsx";
@@ -72,7 +73,7 @@ function Sites({ d, reload }: { d: API.AdminSites; reload: () => Promise<boolean
   const needle = q.trim().toLowerCase();
   const rows = sites.filter((s) =>
     (filter === "all" || (filter === "deleted") === (s.status === "deleted")) &&
-    (!needle || [s.name, s.owner?.email, s.owner?.github, ...s.domains].some((v) => v?.toLowerCase().includes(needle))));
+    (!needle || [s.name, s.owner?.email, s.owner?.github, ...s.domains].some((v) => v?.toLowerCase().includes(needle)))).sort(byName);
   return (
     <>
       <div className="stats">

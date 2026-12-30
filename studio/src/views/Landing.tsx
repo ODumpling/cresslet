@@ -104,7 +104,7 @@ export function Landing() {
           <p className="kicker">How it works</p>
           <h2 id="how-title">From idea to a live URL in three steps</h2>
           <ol className="steps">
-            <li><span className="step-n" aria-hidden="true">1</span><h3>Pick a template</h3><p>A React app with an API and SQLite, or plain HTML and TypeScript. It opens in the studio, ready to run.</p></li>
+            <li><span className="step-n" aria-hidden="true">1</span><h3>Pick a template</h3><p>React, Svelte, Vue, TanStack Start or plain TypeScript, with an API and SQLite. It opens in the studio, ready to run.</p></li>
             <li><span className="step-n" aria-hidden="true">2</span><h3>Edit with a live preview</h3><p>Code, terminal and preview side by side. <code>npm install</code> and the dev server run right in your tab.</p></li>
             <li><span className="step-n" aria-hidden="true">3</span><h3>Deploy</h3><p>One click and it's live on <code className="js-app-host">{host}</code>, with its own database and files.</p></li>
           </ol>

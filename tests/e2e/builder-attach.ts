@@ -5,6 +5,7 @@
 import { deflateRawSync } from "node:zlib";
 import { chromium } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const out = process.argv[2] ?? ".";
 const acct = await (await fetch(base + "/v1/accounts", {
@@ -73,7 +74,7 @@ function zip(entries: [string, string][]): Buffer {
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 try {
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.waitForURL(/\/p\//);
   await page.getByLabel("Anthropic API key").fill("sk-ant-e2e-test");
   await page.getByRole("button", { name: "Save key" }).click();

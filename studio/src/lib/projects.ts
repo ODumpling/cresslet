@@ -13,17 +13,24 @@ export function onProjectsChanged(fn: () => void) {
   return () => changed.removeEventListener("change", fn);
 }
 
+/** The deployed apps the account can see changed elsewhere on the page (an invite accepted): lists of them load again. */
+export const appsChanged = () => void changed.dispatchEvent(new Event("apps"));
+export function onAppsChanged(fn: () => void) {
+  changed.addEventListener("apps", fn);
+  return () => changed.removeEventListener("apps", fn);
+}
+
 const filesOf = (src: API.SourceFile[]) => {
   const files: Record<string, string | Uint8Array> = Object.create(null); // any file name, incl. "__proto__"
   for (const f of src) files[f.path] = f.encoding === "base64" ? Uint8Array.from(atob(f.data), (ch) => ch.charCodeAt(0)) : f.data;
   return files;
 };
 
-/** A new local project from a template. Resolves to its id. */
-export async function createProject(template: string) {
+/** A new local project from a template (`name`: else the template's, with a suffix). Resolves to its id. */
+export async function createProject(template: string, name?: string) {
   const t = await api<{ files: API.SourceFile[] }>(`/v1/templates/${template}`);
   const id = crypto.randomUUID().slice(0, 8);
-  await projects.put({ id, name: `${template}-${id.slice(0, 4)}`, template, files: filesOf(t.files), deploy: null });
+  await projects.put({ id, name: name ?? `${template}-${id.slice(0, 4)}`, template, files: filesOf(t.files), deploy: null });
   projectsChanged();
   return id;
 }

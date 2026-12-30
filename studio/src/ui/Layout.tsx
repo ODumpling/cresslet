@@ -8,7 +8,9 @@ import { ViewContext, type ViewInfo } from "../lib/hooks.ts";
 import { onProjectsChanged } from "../lib/projects.ts";
 import { finishLogin, logIn, refreshAccount, useLoginButton, useMovingSession, useSession } from "../lib/session.ts";
 import { Toast } from "../lib/toast.tsx";
+import { FrameworkMark } from "./frameworks.tsx";
 import { Icon, Sprite, SrOnly } from "./icons.tsx";
+import { InvitesBell } from "./Invites.tsx";
 
 const NavLink = ({ to, nav, current, icon, children }: { to: string; nav: string; current?: string; icon: string; children: string }) => (
   <li>
@@ -20,6 +22,9 @@ const ExtNav = ({ href, icon, children }: { href: string; icon: string; children
     <a href={href} target="_blank" rel="noopener"><Icon name={icon} />{children}<SrOnly> (opens in a new tab)</SrOnly><Icon name="external" className="icon trail" /></a>
   </li>
 );
+
+/** Views without the sidebar (and its bell). */
+const NO_SIDEBAR = ["landing", "login", "workspace"];
 
 export function Layout() {
   const [view, setViewState] = useState<ViewInfo>({ view: "" });
@@ -102,7 +107,7 @@ export function Layout() {
                 <p className="nav-label" id="nav-recent">Recent projects</p>
                 <ul id="recent" className="recent" aria-labelledby="nav-recent">
                   {recent.map((p) => (
-                    <li key={p.id}><Link to="/p/$id" params={{ id: p.id }}><Icon name="code" /><span>{p.name}</span></Link></li>
+                    <li key={p.id}><Link to="/p/$id" params={{ id: p.id }}><FrameworkMark id={p.template} /><span>{p.name}</span></Link></li>
                   ))}
                 </ul>
               </div>
@@ -131,6 +136,7 @@ export function Layout() {
             </button>
           </div>
         </aside>
+        {s.user && view.view && !NO_SIDEBAR.includes(view.view) ? <InvitesBell key={s.user} at={href} /> : null}
         <div className="content" id="content" tabIndex={-1}>
           <ViewContext value={setView}>
             {moving ? null : <Outlet />}
