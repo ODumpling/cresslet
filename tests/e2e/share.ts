@@ -1,4 +1,4 @@
-// Browser e2e: the owner invites an account from the app's Share page; the invitee accepts on the home page,
+// Browser e2e: the owner invites an account from the app's Share page; the invitee accepts from the bell,
 // then gets what the role allows (admins: Share; viewers: no Share, can Leave). No 320px horizontal scroll.
 // Run: start the server with CRESSLET_ADMIN_TOKEN=adm (npm run dev), then: cd tests/e2e && node share.ts
 // SHOTS=<dir> also saves screenshots.
@@ -25,11 +25,17 @@ const as = async (token: string, viewport?: { width: number; height: number }) =
   page.on("dialog", (d) => d.accept());
   return page;
 };
+/** The app's row on the home page, its "more" menu open. */
+const menuOf = async (page: Page) => {
+  const row = page.locator(`#apps .app-row[data-name="${app}"]`);
+  await row.getByRole("button", { name: `More actions for ${app}` }).click();
+  return row;
+};
 try {
   // Owner: home → Share → invite as admin.
   const o = await as(owner.token);
   await o.goto(base + "/");
-  await o.getByRole("link", { name: `Share ${app}` }).click();
+  await (await menuOf(o)).getByRole("link", { name: `Share ${app}` }).click();
   await o.getByRole("heading", { level: 1, name: new RegExp(`Share ${app}`) }).waitFor();
   await o.getByLabel("Email").fill(invitee.account.email.toUpperCase());
   await o.getByLabel("Role").selectOption("admin");
@@ -42,16 +48,20 @@ try {
   await shot(o, "share-pending");
   console.log("owner invited", invitee.account.email);
 
-  // Invitee: accept on home; the app shows up as Admin with Share and Leave.
+  // Invitee: accept from the bell; the app shows up as Admin with Share and Leave.
   const i = await as(invitee.token);
   await i.goto(base + "/");
+  await i.getByRole("button", { name: "Invitations, 1 waiting" }).click();
   await i.getByRole("heading", { name: "Invitations" }).waitFor();
   await shot(i, "home-invite");
   await i.getByRole("button", { name: `Accept invite to ${app}` }).click();
-  await i.getByRole("link", { name: `Share ${app}` }).waitFor();
-  assert(await i.locator("#invites-section").isHidden(), "invitations hidden once answered");
-  const row = i.locator("#apps tr", { hasText: app });
-  assert((await row.locator("td").nth(1).textContent()) === "Admin", "access column");
+  await i.getByText("No invitations waiting").waitFor();
+  assert(!(await i.locator(".bell-count").count()), "no count once answered");
+  await i.keyboard.press("Escape");
+  const row = await menuOf(i);
+  await row.getByRole("link", { name: `Share ${app}` }).waitFor();
+  assert(/Admin/.test((await row.locator(".app-when").textContent())!), "access");
+  assert((await row.locator(".sub").first().textContent())!.includes(`Shared by ${owner.account.email}`), "who shared it");
   await shot(i, "home-shared-admin");
   console.log("invitee accepted as admin");
 
@@ -65,16 +75,16 @@ try {
 
   // Invitee as viewer: no Share link (the Share page says why), Leave works.
   await i.reload();
-  await i.getByRole("button", { name: `Leave ${app}` }).waitFor();
+  await (await menuOf(i)).getByRole("button", { name: `Leave ${app}` }).waitFor();
   assert(!(await i.getByRole("link", { name: `Share ${app}` }).count()), "viewers have no Share link");
-  assert((await i.locator("#apps tr", { hasText: app }).locator("td").nth(1).textContent()) === "Viewer", "viewer access");
+  assert(/Viewer/.test((await i.locator("#apps .app-row", { hasText: app }).locator(".app-when").textContent())!), "viewer access");
   await i.goto(`${base}/share/${app}`);
   await i.locator("#people").getByText(/can't do that/).waitFor();
   assert(await i.locator("#invite-form").isHidden(), "no invite form for viewers");
   await i.goto(base + "/");
-  await i.getByRole("button", { name: `Leave ${app}` }).click();
+  await (await menuOf(i)).getByRole("button", { name: `Leave ${app}` }).click();
   await i.getByText(`You left ${app}`).waitFor();
-  assert(!(await i.locator("#apps tr", { hasText: app }).count()), "app gone after leaving");
+  await i.locator("#apps .app-row", { hasText: app }).waitFor({ state: "detached" }); // the list loads again after the toast
   console.log("viewer left");
 
   // Reflow: no horizontal page scroll at 320 CSS px on the Share page.

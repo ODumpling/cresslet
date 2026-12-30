@@ -74,7 +74,7 @@ export function DataTable({ label, labelledBy, heads, children, className = "tab
 }
 
 /** A Show filter (aria-pressed buttons). */
-export function Seg<K extends string>({ options, value, onChange, idPrefix }: { options: [K, string][]; value: K; onChange: (k: K) => void; idPrefix?: string }) {
+export function Seg<K extends string>({ options, value, onChange, idPrefix }: { options: [K, ReactNode][]; value: K; onChange: (k: K) => void; idPrefix?: string }) {
   return (
     <div className="seg" role="group" aria-label="Show">
       {options.map(([k, l]) => (

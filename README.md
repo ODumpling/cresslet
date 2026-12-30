@@ -38,7 +38,7 @@ Source control (optional, [docs/architecture.md#source-control](docs/architectur
 
 Artifacts: deploy a static HTML file or folder (studio **Artifacts**, or `cresslet deploy report.html`; a folder with `--artifact`) and share it: private (you and people you invite), anyone with the link, or public; kept 30 days unless you or your account defaults say otherwise. Deploy it again to update the same URL; `--name` picks the address ([docs/api.md#artifacts](docs/api.md#artifacts)).
 
-Templates: `react`, `vanilla`, and `tanstack-start` (TanStack Start SSR + server functions, email/password auth with `db` + `kv` sessions; CLI only: `cresslet new my-app --template tanstack-start`).
+Templates (`cresslet new my-app --template <name>`): `react`, `svelte`, `vue` and `vanilla` (a client and an `/api` server), `tanstack-start` (TanStack Start SSR + server functions, email/password auth with `db` + `kv` sessions) and `astro` (server-rendered pages, Markdown, API routes; CLI only, the studio can't build it).
 
 Agents: templates ship `AGENTS.md`/`CLAUDE.md`; every CLI command takes `--json`. A desktop agent (Claude Code, Codex, T3 Code) can build a project open in the studio through `cresslet connect` ([docs/live-link.md](docs/live-link.md)). Raw API: [docs/api.md](docs/api.md). Server also serves `/llms.txt`.
 

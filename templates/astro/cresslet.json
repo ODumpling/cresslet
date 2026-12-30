@@ -1,0 +1,10 @@
+{
+  "name": "",
+  "routes": ["/*", "!/_astro/*", "!/favicon.svg"],
+  "build": {
+    "command": "astro build",
+    "static": "dist/client",
+    "server": "dist/server/entry.mjs",
+    "dev": "astro dev"
+  }
+}

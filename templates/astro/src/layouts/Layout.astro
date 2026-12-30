@@ -1,0 +1,39 @@
+---
+interface Props {
+  title?: string;
+  /** Markdown pages pass their frontmatter. */
+  frontmatter?: { title?: string };
+}
+const { frontmatter, title = frontmatter?.title ?? "Cresslet app" } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>{title}</title>
+  </head>
+  <body>
+    <header>
+      <nav aria-label="Main"><a href="/">Guestbook</a><a href="/about">About</a></nav>
+    </header>
+    <main><slot /></main>
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    color-scheme: light dark;
+    font-family: system-ui, sans-serif;
+    line-height: 1.5;
+    --accent: #2b8a3e;
+  }
+  body { margin: 0; }
+  header, main { width: min(36rem, 100% - 2rem); margin-inline: auto; }
+  header { padding-block: 1.25rem; }
+  nav { display: flex; gap: 1.25rem; }
+  nav a { color: inherit; }
+  main { padding-block: 1.5rem 4rem; }
+  h1 { margin: 0 0 1rem; letter-spacing: -0.02em; }
+</style>

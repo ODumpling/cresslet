@@ -2,6 +2,7 @@
 // Run: start the server with CRESSLET_ADMIN_TOKEN=adm (npm run dev), then: cd tests/e2e && node source.ts
 import { chromium } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const acct = await (await fetch(`${base}/v1/accounts`, {
   method: "POST",
@@ -14,7 +15,7 @@ const page = await browser.newPage();
 await page.addInitScript((t) => localStorage.setItem("cresslet.token", t), acct.token);
 try {
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.waitForURL(/\/p\//);
   await page.frameLocator("#preview").getByRole("heading", { name: "Todos" }).waitFor({ timeout: 120000 });
   await page.locator("#deploy-btn").click();
@@ -35,8 +36,9 @@ try {
     localStorage.setItem("cresslet.anthropicKey", "sk-ant-e2e-test"); // the AI builder shows its chat (nothing is sent)
   }, acct.token);
   await home.goto(base + "/");
-  const row = home.locator(".list-row", { hasText: app });
-  await row.getByRole("button", { name: "Open in studio" }).click();
+  const row = home.locator("#apps .app-row", { hasText: app });
+  await row.getByRole("button", { name: /^More actions for/ }).click();
+  await row.getByRole("button", { name: /^Open in studio/ }).click();
   await home.waitForURL(/\/p\//);
   await home.getByRole("button", { name: "Code", exact: true }).click();
   await home.getByRole("button", { name: "Terminal", exact: true }).click();

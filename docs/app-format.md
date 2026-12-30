@@ -24,9 +24,9 @@ Patterns: exact (`/hook`), prefix (`/api/*` matches `/api` and `/api/...`), or `
 A pattern starting with `!` excludes: a path matching any `!pattern` never goes to the server, so `["/*", "!/assets/*", "!/favicon.svg"]`
 sends everything but built assets and public files to the server (what SSR frameworks need).
 
-## Framework apps (Vite: TanStack Start, …)
+## Framework apps (Vite: TanStack Start, Astro, …)
 
-Instead of `index.html` + `server/index.ts`, a project can build with its framework (template: `tanstack-start`, CLI only;
+Instead of `index.html` + `server/index.ts`, a project can build with its framework (templates: `tanstack-start`, `astro`;
 needs cresslet ≥ 0.3.0):
 
 ```json
@@ -39,7 +39,16 @@ needs cresslet ≥ 0.3.0):
 `cresslet build`/`deploy` run `command`, serve `static` as the deploy's static files, and bundle `server` (a module whose
 default export is `{ fetch }`, here TanStack Start's server entry) with all its imports into the one `server.js` the
 sandbox runs. `cresslet dev` runs `dev`; `cresslet/vite`'s `cresslet()` plugin gives server code under `vite dev` the same
-bindings (`.cresslet/dev/` data, `.env.cresslet` secrets). The studio doesn't run framework builds.
+bindings (`.cresslet/dev/` data, `.env.cresslet` secrets). The studio doesn't run
+`build.command`: it has its own build for TanStack Start, and none for Astro (a CLI-only template).
+
+Astro's server entry comes from an adapter; the template carries a small one (`adapter/`) that exports `{ fetch }`.
+
+## Vue and Svelte
+
+A client can be written in Vue or Svelte (templates: `vue`, `svelte`): `.vue`, `.svelte` and `.svelte.ts` files are compiled
+with the project's own `vue` / `svelte` package, the same in the studio and the CLI (cresslet ≥ 0.6.0). There is no Vite, so
+`vite.config.*` and `svelte.config.js` aren't read.
 
 ## Server Env
 

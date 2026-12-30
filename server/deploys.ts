@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative } from "node:path";
 import { type Config, paths, previewAppName } from "./config.ts";
+import { frameworkOf } from "./framework.ts";
 import { type App, type Deploy, type Environment, id, type Store } from "./store.ts";
 import { normalizeCrons } from "./cron.ts";
 import { filesSettled } from "./bindings.ts";
@@ -169,6 +170,11 @@ export async function deploySource(cfg: Config, appId: string, deployId: string)
   return out.sort(([x], [y]) => x.localeCompare(y));
 }
 
+/** The framework of the source stored with a deploy (server/framework.ts), or null. */
+export async function deployFramework(cfg: Config, appId: string, deployId: string): Promise<string | null> {
+  return frameworkOf(await readFile(join(paths(cfg, appId).deploy(deployId), "source", "package.json")).catch(() => null));
+}
+
 const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** A deploy's `git` provenance, checked (null when none was sent). */
 export function gitProvenance(g: DeployInput["git"]): { sha: string; branch: string | null; repo: string | null } | null {
@@ -290,6 +296,7 @@ export async function writeDeploy(cfg: Config, store: Store, app: App, input: De
       git_branch: git?.branch ?? null,
       git_repo: git?.repo ?? null,
       env: env?.name ?? null,
+      framework: frameworkOf(sources.decoded.find(([p]) => p === "package.json")?.[1]) ?? "",
     });
     if (env) await store.setEnvDeploy(env.id, deployId, config);
     else await store.setCurrentDeploy(app.id, deployId, config);

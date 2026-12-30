@@ -30,8 +30,13 @@ from `views/`. Code that isn't UI stays in the plain modules beside `src/` (`sto
 - Per-item controls get unique ids (`revoke-<id>`), so `refocus` and the e2e scripts find them.
 - **Leaving a view mid-action**: check `useAlive()` (or that the `useLoad` reload resolved `true`) before touching
   the page after an `await`.
+- **The home page's list** (`lib/apps.ts`): a local project and the app it deploys to are one row (`rowsOf`), with its
+  search, filters and sorts. `lib/frameworks.ts` has each template's name, logo and description: a new template gets an
+  entry there (without one it shows its `template.json` description) and, to be named in the list once deployed, one in
+  `server/framework.ts`. `appsChanged()` / `projectsChanged()` (`lib/projects.ts`) tell the list to load again.
+- **Invitations** are in the bell (`ui/Invites.tsx`), which the layout shows on every page with the sidebar.
 - Pieces: `ui/icons.tsx` (`Icon`, `SrOnly`, `ExtLink`), `ui/bits.tsx` (`TimeAgo`, `StatusPill`, `Stat`, `UsageBar`,
-  `EmptyState`, `FormError`, `Field`, `DataTable`, `Seg`), `ui/SlugField.tsx` (the address picker), `lib/format.ts`.
+  `EmptyState`, `FormError`, `Field`, `DataTable`, `Seg`), `ui/RowMenu.tsx` (a row's "more" menu), `ui/SlugField.tsx` (the address picker), `lib/format.ts`.
 
 ## Imperative parts
 

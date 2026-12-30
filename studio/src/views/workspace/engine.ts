@@ -343,6 +343,11 @@ export class Engine {
         return null;
       },
       dbChanged: (port) => !this.disposed && port === this.previewPort && cb.dbChanged(), // the database the preview (and Database view) shows
+      devFailed: (message) => {
+        if (this.disposed || this.previewBase) return; // (another one still serves the preview)
+        cb.status("No preview", "error");
+        cb.previewFailed(message);
+      },
     });
 
     // keep the tree in sync with terminal changes
@@ -367,7 +372,7 @@ export class Engine {
     this.cleanups.push(() => watcher.close());
 
     await this.renderTree();
-    await this.openFile(["src/App.tsx", "src/main.ts", "src/routes/index.tsx"].find((f) => project.files[f] !== undefined) ?? "index.html");
+    await this.openFile(["src/App.tsx", "src/App.svelte", "src/App.vue", "src/main.ts", "src/routes/index.tsx"].find((f) => project.files[f] !== undefined) ?? "index.html");
     if (this.disposed) return;
 
     c.on("server-ready", (port, url) => {

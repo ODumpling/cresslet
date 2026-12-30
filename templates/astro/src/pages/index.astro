@@ -1,0 +1,48 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { addEntry, listEntries } from "../lib/guestbook";
+
+// This runs in the app's sandbox on every request. The form posts back to this page, so it works without JavaScript.
+let error: string | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  error = await addEntry(String(form.get("name") ?? ""), String(form.get("message") ?? ""));
+  if (!error) return Astro.redirect("/", 303);
+  Astro.response.status = 400;
+}
+const entries = await listEntries();
+const date = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+---
+<Layout title="Guestbook">
+  <h1>Guestbook</h1>
+  <form method="post">
+    <label>Name <input name="name" maxlength="80" required autocomplete="name" /></label>
+    <label>Message <textarea name="message" rows="3" maxlength="500" required></textarea></label>
+    <button type="submit">Sign the guestbook</button>
+    {error && <p class="error" role="alert">{error}</p>}
+  </form>
+  {entries.length === 0 ? (
+    <p class="muted">Nobody has signed yet. Be the first.</p>
+  ) : (
+    <ul>
+      {entries.map((e) => (
+        <li>
+          <p>{e.message}</p>
+          <p class="muted">{e.name}, <time datetime={new Date(e.created_at).toISOString()}>{date.format(e.created_at)}</time></p>
+        </li>
+      ))}
+    </ul>
+  )}
+</Layout>
+
+<style>
+  form { display: grid; gap: 0.75rem; justify-items: start; }
+  label { display: grid; gap: 0.25rem; width: 100%; }
+  input, textarea { box-sizing: border-box; width: 100%; padding: 0.5rem 0.75rem; font: inherit; border-radius: 6px; border: 1px solid #8888; }
+  button { font: inherit; padding: 0.5rem 1rem; border: 0; border-radius: 6px; background: var(--accent); color: white; cursor: pointer; }
+  ul { list-style: none; padding: 0; margin: 2rem 0 0; }
+  li { padding: 1rem 0; border-top: 1px solid #8884; }
+  li p { margin: 0; overflow-wrap: anywhere; }
+  .muted { opacity: 0.7; }
+  .error { margin: 0; color: #e03131; }
+</style>

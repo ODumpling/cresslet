@@ -3,6 +3,7 @@
 // Run with the server up (CRESSLET_ADMIN_TOKEN=e2e-admin CRESSLET_SITE_ADMINS=admin@example.com npm run dev): node a11y.ts
 import { chromium, type Page } from "@playwright/test";
 import { studioMode } from "./studio-mode.ts";
+import { newProject } from "./new-project.ts";
 const base = process.env.CRESSLET_URL ?? "http://localhost:8787";
 const admin = process.env.CRESSLET_ADMIN_TOKEN ?? "e2e-admin";
 const call = async (path: string, token: string, body?: object) => (await fetch(base + path, {
@@ -20,6 +21,8 @@ studioMode(browser);
 try {
   const { token } = await call("/v1/accounts", admin, { email: "admin@example.com" });
   await call("/v1/deploys", token, { files: [{ path: "index.html", data: "a11y" }] });
+  const sites = ["a11y-10", "a11y-2", "a11y-1"]; // the last deployed is the most recently updated
+  for (const app of sites) await call("/v1/deploys", token, { app, files: [{ path: "index.html", data: app }] });
   const longName = "x".repeat(64); // the longest token name the form allows
   const long = await call("/v1/me/tokens", token, { name: longName, role: "read", apps: null });
 
@@ -98,6 +101,9 @@ try {
   // Admin: a failed Delete leaves the button usable; Refresh keeps focus.
   page.on("dialog", (d) => d.accept());
   await page.goto(base + "/admin");
+  await page.getByRole("link", { name: "a11y-10", exact: true }).waitFor();
+  const listed = await page.locator(".table tbody td:first-child a").allTextContents();
+  assert(listed.filter((n) => sites.includes(n)).join() === "a11y-1,a11y-2,a11y-10", `sites aren't in alphabetical order: ${listed}`);
   await page.route("**/v1/admin/sites/*", (r) => r.request().method() === "DELETE" ? r.fulfill({ status: 500, body: "{}" }) : r.continue());
   const del = page.getByRole("button", { name: /^Delete / }).first();
   await del.click();
@@ -130,6 +136,7 @@ try {
   let toks = ["t1", "t2"].map((id) => ({ id, name: "Studio (GitHub login)", role: "admin", apps: null, createdAt: new Date().toISOString(), lastUsedAt: null }));
   await dup.route("**/v1/me", (r) => r.fulfill({ json: { account: { email: "dup@example.com", github: null, role: null } } }));
   await dup.route("**/v1/apps", (r) => r.fulfill({ json: { apps: [] } }));
+  await dup.route("**/v1/me/invites", (r) => r.fulfill({ json: { invites: [] } })); // the bell, on every page
   await dup.route("**/v1/me/tokens", (r) => r.fulfill({ json: { tokens: toks } }));
   await dup.route("**/v1/me/tokens/*", (r) => (toks = toks.filter((t) => !r.request().url().endsWith(`/${t.id}`)), r.fulfill({ json: {} })));
   await dup.addInitScript(() => localStorage.setItem("cresslet.user", "mocked"));
@@ -143,7 +150,7 @@ try {
 
   // Workspace: tabs, terminal and editor exits, Deploy focus.
   await page.goto(base + "/");
-  await page.getByRole("button", { name: /react/ }).click();
+  await newProject(page, "react");
   await page.frameLocator("#preview").getByRole("heading", { name: "Todos" }).waitFor({ timeout: 120000 });
   // Chat first: the AI builder and the preview; code and terminal on request, and the toggles say what they show.
   assert(await page.locator("#builder").isVisible() && await page.locator("#editor").isHidden() && await page.locator("#drawer").isHidden(), "workspace didn't open chat first");

@@ -128,7 +128,7 @@ const LANGS: [RegExp, string][] = [
   [/\.(?:js|mjs|cjs|jsx)$/, "javascript"],
   [/\.jsonc?$|(?:^|\/)tsconfig[^/]*\.json$/, "json"],
   [/\.css$/, "css"], [/\.scss$/, "scss"], [/\.less$/, "less"],
-  [/\.html?$/, "html"], [/\.(?:md|markdown|mdx)$/, "markdown"], [/\.ya?ml$/, "yaml"],
+  [/\.(?:html?|vue|svelte|astro)$/, "html"], [/\.(?:md|markdown|mdx)$/, "markdown"], [/\.ya?ml$/, "yaml"],
   [/\.sql$/, "sql"], [/\.(?:sh|bash|zsh)$/, "shell"], [/\.svg$|\.xml$/, "xml"],
   [/\.toml$|\.ini$|(?:^|\/)\.env[^/]*$|\.dev\.vars$/, "ini"], [/(?:^|\/)Dockerfile$/, "dockerfile"], [/\.py$/, "python"],
 ];

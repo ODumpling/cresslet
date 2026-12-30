@@ -441,6 +441,18 @@ async function restrictedNames(db: Db) {
   `);
 }
 
+/**
+ * What the studio's app list shows: the framework a deploy's source uses (server/framework.ts; '' when it has none we
+ * know, null when nobody looked yet, as for deploys from before this), and who shared an app with a collaborator.
+ */
+async function appListing(db: Db) {
+  const add = [["deploys", "framework", "TEXT"], ["collaborators", "invited_by", "TEXT REFERENCES accounts(id) ON DELETE SET NULL"]] as const;
+  for (const [table, col, def] of add) {
+    if (db.dialect === "postgres") await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${col} ${def}`);
+    else if (!(await cols(db, table)).includes(col)) await db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  }
+}
+
 /** Every migration, oldest first. Append only. */
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: "baseline", up: baseline },
@@ -460,6 +472,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 15, name: "page_invites_granted", up: pageInvitesGranted },
   { version: 16, name: "token_kind", up: tokenKind },
   { version: 17, name: "restricted_names", up: restrictedNames },
+  { version: 18, name: "app_listing", up: appListing },
 ];
 
 /** Tables in foreign-key order (parents first), for copying between databases. */

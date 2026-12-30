@@ -49,7 +49,7 @@ try {
   console.log("logged out: /p/<id> → landing");
 
   // A template asks for the login instead of making a project.
-  await page.locator("#landing-templates").getByRole("button", { name: /react/ }).click();
+  await page.locator('#landing-templates [data-template="react"]').click();
   await page.waitForURL(/\/v1\/auth\/github/);
   console.log("logged out: template → GitHub login");
 
@@ -58,7 +58,7 @@ try {
   await inPage.addInitScript((t) => localStorage.setItem("cresslet.token", t), acct.token);
   await inPage.goto(base + "/");
   await inPage.locator("#home").waitFor();
-  await inPage.locator("#projects").getByText("Secret project").waitFor();
+  await inPage.locator('#apps .app-row[data-name="Secret project"]').waitFor();
   await inPage.locator("#recent").getByText("Secret project").waitFor();
   console.log("logged in: projects listed");
 } catch (e) {

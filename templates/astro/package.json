@@ -1,0 +1,16 @@
+{
+  "name": "cresslet-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "cresslet build",
+    "deploy": "cresslet deploy"
+  },
+  "dependencies": {
+    "astro": "^7.5.5"
+  },
+  "devDependencies": {
+    "cresslet": "^0.6.0"
+  }
+}

@@ -89,6 +89,8 @@ test("collaborators: invite by email, accept, and each role gets what it allows"
     // Shared apps are listed with the caller's access; they don't count toward the invitee's quota.
     assert.deepEqual((await t.send("GET", "/v1/apps", viewer)).body.apps.map((a: { name: string; access: string }) => [a.name, a.access]), [["shop", "viewer"]]);
     assert.equal((await t.send("GET", "/v1/apps", owner)).body.apps[0].access, "owner");
+    assert.deepEqual((await t.send("GET", "/v1/apps", viewer)).body.apps[0].sharedBy, { email: "own@b.co", github: null });
+    assert.equal((await t.send("GET", "/v1/apps", owner)).body.apps[0].sharedBy, null);
     assert.equal((await t.send("GET", "/v1/apps/shop", viewer)).body.app.access, "viewer");
 
     // Viewer: read endpoints only.

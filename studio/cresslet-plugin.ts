@@ -1,7 +1,7 @@
 // Registers the `cresslet` command inside cresslet-container so `cresslet dev|build|deploy`
 // behave like the real CLI, entirely in the browser.
 import { UPLOADS } from "./builder.ts";
-import { createStartBuilder, isStartApp } from "./start-build.js";
+import { createStartBuilder, isAstroApp, isStartApp } from "./start-build.js";
 import { staticUrl } from "./static-url.js";
 import type { CommandContext, Container, FileSystemTree, ProjectWorker } from "./vendor/cresslet-container/cresslet-container.js";
 import type { Plugin } from "./vendor/cresslet-container/types/vendor/esbuild-wasm.js";
@@ -195,6 +195,8 @@ export interface CressletOptions {
   beforeDeploy?: (log: (line: string) => void, signal: AbortSignal | undefined, app: string | undefined, env?: string) => Promise<{ sha: string; branch: string; repo: string; source?: string } | null>;
   /** The database of the `cresslet dev` serving `port` changed (its server or a script wrote to it), once it's saved. */
   dbChanged?: (port: number) => void;
+  /** `cresslet dev` couldn't start (e.g. a framework the studio can't build): nothing will serve the preview. */
+  devFailed?: (message: string) => void;
 }
 
 type Log = (line: string) => void;
@@ -253,13 +255,17 @@ export function createCresslet(c: Container, opts: CressletOptions) {
     }
   }
 
-  /** A TanStack Start app (start-build.ts): its own client and server build. */
+  /** A TanStack Start app (start-build.ts): its own client and server build. Throws for one the studio can't build. */
   async function startApp() {
+    let pkg;
     try {
-      return isStartApp(JSON.parse((await readText("package.json")) ?? "{}"));
+      pkg = JSON.parse((await readText("package.json")) ?? "{}");
     } catch {
       return false;
     }
+    // Not built as a plain client + server app: that would run (or deploy) something else than the project.
+    if (isAstroApp(pkg)) throw new Error("Astro apps don't build in the studio yet: edit here, then run `cresslet dev` and `cresslet deploy` on your computer (`cresslet pull <app>` gets the source)");
+    return isStartApp(pkg);
   }
 
   async function serverEntry() {
@@ -842,7 +848,12 @@ export function createCresslet(c: Container, opts: CressletOptions) {
     try {
       if (sub === "dev") {
         const i = args.findIndex((a) => a === "--port" || a === "-p");
-        return await dev(ctx, i >= 0 ? Number(args[i + 1]) : 3000);
+        try {
+          return await dev(ctx, i >= 0 ? Number(args[i + 1]) : 3000);
+        } catch (e) {
+          opts.devFailed?.((e as Error).message ?? String(e));
+          throw e;
+        }
       }
       if (sub === "build") {
         await build(out);

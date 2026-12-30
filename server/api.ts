@@ -55,6 +55,7 @@ import { aiRoutes } from "./credits.ts";
 import { ipKey, RateLimit } from "./limits.ts";
 import {
   beingRemoved,
+  deployFramework,
   deploySource,
   deploysLock,
   type DeployFile,
@@ -1076,7 +1077,19 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
     // Owned, shared and organization apps; `access`: owner, admin or viewer; `org`: the organization it's in.
     const apps = (await store.appsFor(a.id)).filter((x) => !only || only.includes(x.id));
     const org = await orgRefs(store, apps);
-    return c.json({ apps: apps.map((x) => ({ ...view(x, org(x)), access: x.access })) });
+    // Deployed before frameworks were recorded: looked up once, from the source stored here (another node's stays unknown).
+    await Promise.all(apps.filter((x) => x.framework === null && x.current_deploy_id && cluster.local(x.id)).map(async (x) => {
+      x.framework = await deployFramework(cfg, x.id, x.current_deploy_id!) ?? "";
+      await store.setDeployFramework(x.current_deploy_id!, x.framework);
+    }));
+    return c.json({
+      apps: apps.map((x) => ({
+        ...view(x, org(x)),
+        access: x.access,
+        framework: x.framework || null,
+        sharedBy: x.shared_by ? { email: x.shared_by.email, github: x.shared_by.github_login } : null,
+      })),
+    });
   });
 
   // `?env=staging`: that environment's deploys, sandbox and secrets (production's otherwise); `environments`: all of them.
@@ -1588,7 +1601,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
         throw new HttpError(400, `at most ${MAX_COLLABORATORS} collaborators and invites per app`);
       }
       if (a.kind === "page" && invitee && !invitee.disabled_at) {
-        await store.grantUnderInviteLock(a.id, invitee.id, email, role);
+        await store.grantUnderInviteLock(a.id, invitee.id, email, role, c.get("account")!.id);
         return { granted: invitee };
       }
       return await store.invite(a.id, email, role, c.get("account")!.id);
