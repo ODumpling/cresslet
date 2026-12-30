@@ -68,7 +68,7 @@ export function cliLogin(store: Store) {
       const live = async () => (await store.tokens(accountId)).some((t) => t.id === tokenId);
       const gone = () => new HttpError(400, "login expired, run login again", "expired_token");
       if (!account || !await live()) throw gone();
-      const { token, info } = await store.issueToken(account.id, { name: "CLI (browser login)" });
+      const { token, info } = await store.issueToken(account.id, { name: "CLI (browser login)", kind: "cli" });
       if (!await live()) {
         await store.revokeToken(accountId, info.id);
         throw gone();

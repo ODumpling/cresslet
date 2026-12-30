@@ -67,12 +67,13 @@ export async function createServer(cfg: Config = loadConfig(), cluster: Cluster 
   scheduler.start();
 
   /**
-   * Purges expired apps (pages past their retention, and anonymous apps from before they were removed), and sites a site admin deleted longer
+   * Ends logins unused for too long, and purges expired apps (pages past their retention, and anonymous apps from before they were removed), and sites a site admin deleted longer
    * ago than the retention period (owned here), and pages' old versions.
    */
   async function reap() {
     await store.prunePageSessions();
     await store.pruneRateHits();
+    await store.pruneLogins();
     for (const a of [...await store.expiredApps(), ...await store.deletedBefore(Date.now() - cfg.limits.deletedRetentionMs)]) {
       if (cluster.local(a.id)) await purgeApp(cfg, store, runtime, a);
     }

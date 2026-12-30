@@ -56,6 +56,7 @@ test("a login the studio sends: the token goes in an HttpOnly cookie, not the an
   assert.equal(me.status, 200);
   assert.equal(me.body.account.id, t.account);
   assert.equal(me.body.tokenInfo.name, "Studio (password login)");
+  assert.equal(me.body.tokenInfo.kind, "session");
   assert.equal(me.cacheControl, "private, no-store"); // no Authorization header: shared caches kept off by this
 
   // Logging in again: the session it replaces is revoked.
@@ -63,8 +64,15 @@ test("a login the studio sends: the token goes in an HttpOnly cookie, not the an
   assert.equal((await t.req("/v1/me", { headers: { ...STUDIO, cookie: sessionOf(r.cookies) } })).status, 401);
   assert.equal((await t.req("/v1/me", { headers: { ...STUDIO, cookie: sessionOf(again.cookies) } })).status, 200);
 
-  // Anyone else (a script, another client) gets the token, and no cookie.
+  // Also when the page shows another account than the cookie's (another tab logged in meanwhile): the cookie is replaced
+  // all the same, so nothing could end that session later.
+  const third = await t.login({ ...STUDIO, cookie: sessionOf(again.cookies), "x-cresslet-user": "ac_someone_else" });
+  assert.equal((await t.req("/v1/me", { headers: { ...STUDIO, cookie: sessionOf(again.cookies) } })).status, 401);
+  assert.equal((await t.req("/v1/me", { headers: { ...STUDIO, cookie: sessionOf(third.cookies) } })).status, 200);
+
+  // Anyone else (a script, another client) gets the token, and no cookie: not a browser's session.
   const other = await t.login({});
+  assert.equal((await t.req("/v1/me", { headers: { authorization: `Bearer ${other.body.token}` } })).body.tokenInfo.kind, null);
   assert.match(other.body.token, /^clv_acct_/);
   assert.deepEqual(other.cookies, []);
 }));

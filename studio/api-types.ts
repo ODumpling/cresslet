@@ -37,6 +37,8 @@ export interface Person extends Owner {
 export interface Token {
   id: string;
   name: string;
+  /** A login's (a browser's session, or the CLI's: ends when unused); null: created by name, kept until revoked. */
+  kind: "session" | "cli" | null;
   role: string;
   /** The apps it's limited to; null: every app. */
   apps: string[] | null;

@@ -226,9 +226,16 @@ export interface Token {
   role: Role;
   /** JSON string[] of app ids the token is limited to, or null = every app on the account. */
   apps: string | null;
+  kind: TokenKind | null;
   created_at: number;
   last_used_at: number | null;
 }
+/** A login's token: a browser's session, or the CLI's. Others (null) were created by name, or by the operator. */
+export type TokenKind = "session" | "cli";
+/** A login unused this long ends (log in again). Named tokens stay until revoked. */
+export const LOGIN_IDLE_MS: Record<TokenKind, number> = { session: 30 * 86_400_000, cli: 90 * 86_400_000 };
+const loginEnded = (t: Pick<Token, "kind" | "created_at" | "last_used_at">, now = Date.now()) =>
+  !!t.kind && now - (t.last_used_at ?? t.created_at) > LOGIN_IDLE_MS[t.kind];
 
 /** A remembered Live Link agent (server/relay.ts): only its secret's hash is stored. */
 export interface AgentCredential {
@@ -700,7 +707,7 @@ export class Store implements RateHits {
   async issueToken(
     accountId: string,
     /** `passwordHash`: a password login's, only while the account still has that one. */
-    opts: { name: string; role?: Role; apps?: string[] | null; passwordHash?: string },
+    opts: { name: string; role?: Role; apps?: string[] | null; kind?: TokenKind; passwordHash?: string },
   ): Promise<{ token: string; info: Token }> {
     const scoped = (opts.role ?? "admin") !== "admin" || !!opts.apps;
     // Scoped tokens get their own prefix: a server from before scoped tokens (after a rollback) would
@@ -712,6 +719,7 @@ export class Store implements RateHits {
       name: opts.name,
       role: opts.role ?? "admin",
       apps: opts.apps ? JSON.stringify(opts.apps) : null,
+      kind: opts.kind ?? null,
       created_at: Date.now(),
       last_used_at: null,
     };
@@ -720,9 +728,9 @@ export class Store implements RateHits {
       // Disabled meanwhile (a login in flight): no token. The insert refuses it in the same statement.
       const pw = opts.passwordHash !== undefined;
       const r = await this.db.run(
-        `INSERT INTO tokens (hash, id, account_id, name, role, apps, created_at)
-         SELECT ?, ?, id, ?, ?, ?, ? FROM accounts WHERE id = ? AND disabled_at IS NULL${pw ? " AND password_hash = ?" : ""}`,
-        hash, info.id, info.name, info.role, info.apps, info.created_at, accountId, ...(pw ? [opts.passwordHash!] : []),
+        `INSERT INTO tokens (hash, id, account_id, name, role, apps, kind, created_at)
+         SELECT ?, ?, id, ?, ?, ?, ?, ? FROM accounts WHERE id = ? AND disabled_at IS NULL${pw ? " AND password_hash = ?" : ""}`,
+        hash, info.id, info.name, info.role, info.apps, info.kind, info.created_at, accountId, ...(pw ? [opts.passwordHash!] : []),
       );
       if (!r.changes) {
         if (pw && !(await this.accountById(accountId))?.disabled_at) throw new PasswordChangedError();
@@ -735,47 +743,66 @@ export class Store implements RateHits {
     await this.claimPageInvites(accountId);
     return { token, info };
   }
-  /** Looks up a token and records its use (at most once a minute, to spare writes). */
+  /** Looks up a token (not a login unused for too long) and records its use (at most once a minute, to spare writes). */
   async useToken(token: string): Promise<{ account: Account; token: Token } | undefined> {
     const hash = await sha256(token);
     const t = await this.db.get<Token>(
-      "SELECT id, account_id, name, role, apps, created_at, last_used_at FROM tokens WHERE hash = ?", hash,
+      "SELECT id, account_id, name, role, apps, kind, created_at, last_used_at FROM tokens WHERE hash = ?", hash,
     );
-    if (!t) return undefined;
+    const now = Date.now();
+    if (!t || loginEnded(t, now)) return undefined;
     const account = await this.db.get<Account>("SELECT * FROM accounts WHERE id = ?", t.account_id);
     if (!account || account.disabled_at) return undefined;
-    const now = Date.now();
     if (!t.last_used_at || now - t.last_used_at > 60_000) {
       await this.db.run("UPDATE tokens SET last_used_at = ? WHERE hash = ?", now, hash);
       t.last_used_at = now;
     }
     return { account, token: t };
   }
-  tokens(accountId: string): Promise<Token[]> {
-    return this.db.all<Token>(
-      "SELECT id, account_id, name, role, apps, created_at, last_used_at FROM tokens WHERE account_id = ? ORDER BY created_at, rowid",
+  /** The account's tokens that work (logins unused for too long left out), oldest first. */
+  async tokens(accountId: string): Promise<Token[]> {
+    const all = await this.db.all<Token>(
+      "SELECT id, account_id, name, role, apps, kind, created_at, last_used_at FROM tokens WHERE account_id = ? ORDER BY created_at, rowid",
       accountId,
     );
+    return all.filter((t) => !loginEnded(t));
   }
   /** False if there's no such token on this account. */
   async revokeToken(accountId: string, tokenId: string): Promise<boolean> {
     const gone = (await this.db.run("DELETE FROM tokens WHERE account_id = ? AND id = ?", accountId, tokenId)).changes > 0;
-    // Its remembered agents go with it (they reconnect with that token).
+    await this.#revokeTokenAgents(accountId, tokenId);
+    if (gone) this.events.emit("tokens-revoked", accountId, [tokenId]);
+    return gone;
+  }
+  /** Deletes logins unused for too long (LOGIN_IDLE_MS): each browser or CLI that never logged out left one. */
+  async pruneLogins(now = Date.now()) {
+    for (const [kind, idle] of Object.entries(LOGIN_IDLE_MS)) {
+      // One statement: a login used meanwhile stays.
+      const ended = await this.db.all<{ id: string; account_id: string }>(
+        "DELETE FROM tokens WHERE kind = ? AND COALESCE(last_used_at, created_at) < ? RETURNING id, account_id", kind, now - idle,
+      );
+      for (const t of ended) {
+        await this.#revokeTokenAgents(t.account_id, t.id);
+        this.events.emit("tokens-revoked", t.account_id, [t.id]);
+      }
+    }
+  }
+  /** A revoked token's remembered agents go with it (they reconnect with that token). */
+  async #revokeTokenAgents(accountId: string, tokenId: string) {
     const agents = await this.db.all<{ id: string }>(
       "SELECT id FROM agent_credentials WHERE account_id = ? AND cli_token_id = ? AND revoked_at IS NULL", accountId, tokenId,
     );
     if (agents.length) await this.revokeAgentCredentials(accountId, agents.map((a) => a.id));
-    if (gone) this.events.emit("tokens-revoked", accountId, [tokenId]);
-    return gone;
   }
 
   // ---- Live Link (server/relay.ts)
-  /** The token still exists and its account is enabled (checked before every Live Link dispatch). */
+  /** The token still works and its account is enabled (checked before every Live Link dispatch). */
   async tokenLive(accountId: string, tokenId: string): Promise<boolean> {
-    return !!(await this.db.get(
-      "SELECT 1 AS x FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE t.id = ? AND t.account_id = ? AND a.disabled_at IS NULL",
+    const t = await this.db.get<Pick<Token, "kind" | "created_at" | "last_used_at">>(
+      "SELECT t.kind, t.created_at, t.last_used_at FROM tokens t JOIN accounts a ON a.id = t.account_id WHERE t.id = ? AND t.account_id = ? AND a.disabled_at IS NULL",
       tokenId, accountId,
-    ));
+    );
+    return !!t && !loginEnded(t);
   }
   /**
    * A Studio browser installation proving its secret: registered on first use (bound to this account), checked
