@@ -252,6 +252,21 @@ test("templates are served", withServer(async (t) => {
     assert.ok(paths.includes(p), `missing ${p}`);
   }
   assert.equal((await t.json("/v1/templates/..%2Fserver")).status, 404);
+  // Svelte and Vue: the same app and server as react's, their client in the framework's own components
+  const fileOf = (r: typeof react, path: string) => r.body.files.find((f: { path: string }) => f.path === path)?.data;
+  for (const [name, component] of [["svelte", "src/App.svelte"], ["vue", "src/App.vue"]] as const) {
+    assert.ok(list.body.templates.some((x: { name: string; studio?: boolean }) => x.name === name && x.studio !== false), `${name} is offered in the studio`);
+    const r = await t.json(`/v1/templates/${name}`);
+    for (const p of [component, "src/main.ts", "index.html", "cresslet.json", "AGENTS.md", ".gitignore"]) assert.ok(fileOf(r, p), `${name}: missing ${p}`);
+    assert.equal(fileOf(r, "server/index.ts"), fileOf(react, "server/index.ts"), `${name}: server/index.ts differs from react's`);
+  }
+  // Astro: a framework build, CLI only (the studio can't build it)
+  assert.equal(list.body.templates.find((x: { name: string }) => x.name === "astro")?.studio, false);
+  const astro = await t.json("/v1/templates/astro");
+  const astroCfg = JSON.parse(fileOf(astro, "cresslet.json"));
+  assert.deepEqual(astroCfg.build, { command: "astro build", static: "dist/client", server: "dist/server/entry.mjs", dev: "astro dev" });
+  assert.deepEqual(astroCfg.routes, ["/*", "!/_astro/*", "!/favicon.svg"]);
+  for (const p of ["astro.config.ts", "adapter/index.mjs", "adapter/server.mjs", "src/pages/index.astro", ".gitignore", "AGENTS.md"]) assert.ok(fileOf(astro, p), `astro: missing ${p}`);
   // TanStack Start: a framework build (cresslet.json `build`; the studio builds it itself, studio/start-build.ts);
   // SSR everywhere but its built assets
   const tss = list.body.templates.find((x: { name: string }) => x.name === "tanstack-start");

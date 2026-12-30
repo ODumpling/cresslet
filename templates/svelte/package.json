@@ -1,0 +1,16 @@
+{
+  "name": "cresslet-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cresslet dev",
+    "build": "cresslet build",
+    "deploy": "cresslet deploy"
+  },
+  "dependencies": {
+    "svelte": "^5.64.0"
+  },
+  "devDependencies": {
+    "cresslet": "^0.6.0"
+  }
+}

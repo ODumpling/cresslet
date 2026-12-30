@@ -19,6 +19,11 @@ export function isStartApp(pkg: PackageJson | null | undefined) {
   return !!(pkg?.dependencies?.["@tanstack/react-start"] || pkg?.devDependencies?.["@tanstack/react-start"]);
 }
 
+/** An Astro app: its build (Vite, a native compiler) doesn't run in the browser, only through the CLI. */
+export function isAstroApp(pkg: PackageJson | null | undefined) {
+  return !!(pkg?.dependencies?.astro || pkg?.devDependencies?.astro);
+}
+
 /** The package.json fields read here (from JSON: anything may be missing). */
 export interface PackageJson {
   dependencies?: Record<string, string>;
