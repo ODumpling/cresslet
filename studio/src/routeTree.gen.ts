@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SplatRouteImport } from './routes/$'
+import { Route as AdminNamesRouteImport } from './routes/admin-names'
 import { Route as AdminOrgsRouteImport } from './routes/admin-orgs'
 import { Route as AdminUsersRouteImport } from './routes/admin-users'
 import { Route as ArtifactsRouteImport } from './routes/artifacts'
@@ -49,6 +50,11 @@ const IndexRoute = IndexRouteImport.update({
 const SplatRoute = SplatRouteImport.update({
   id: '/$',
   path: '/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminNamesRoute = AdminNamesRouteImport.update({
+  id: '/admin-names',
+  path: '/admin-names',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminOrgsRoute = AdminOrgsRouteImport.update({
@@ -201,6 +207,7 @@ const AppsNameDatabaseChar123TableChar125Route =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
+  '/admin-names': typeof AdminNamesRoute
   '/admin-orgs': typeof AdminOrgsRoute
   '/admin-users': typeof AdminUsersRoute
   '/artifacts': typeof ArtifactsRoute
@@ -234,6 +241,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
+  '/admin-names': typeof AdminNamesRoute
   '/admin-orgs': typeof AdminOrgsRoute
   '/admin-users': typeof AdminUsersRoute
   '/artifacts': typeof ArtifactsRoute
@@ -266,6 +274,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
+  '/admin-names': typeof AdminNamesRoute
   '/admin-orgs': typeof AdminOrgsRoute
   '/admin-users': typeof AdminUsersRoute
   '/artifacts': typeof ArtifactsRoute
@@ -301,6 +310,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/$'
+    | '/admin-names'
     | '/admin-orgs'
     | '/admin-users'
     | '/artifacts'
@@ -334,6 +344,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/$'
+    | '/admin-names'
     | '/admin-orgs'
     | '/admin-users'
     | '/artifacts'
@@ -365,6 +376,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/$'
+    | '/admin-names'
     | '/admin-orgs'
     | '/admin-users'
     | '/artifacts'
@@ -399,6 +411,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SplatRoute: typeof SplatRoute
+  AdminNamesRoute: typeof AdminNamesRoute
   AdminOrgsRoute: typeof AdminOrgsRoute
   AdminUsersRoute: typeof AdminUsersRoute
   ArtifactsRoute: typeof ArtifactsRoute
@@ -433,6 +446,13 @@ declare module '@tanstack/react-router' {
       path: '/$'
       fullPath: '/$'
       preLoaderRoute: typeof SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin-names': {
+      id: '/admin-names'
+      path: '/admin-names'
+      fullPath: '/admin-names'
+      preLoaderRoute: typeof AdminNamesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin-orgs': {
@@ -687,6 +707,7 @@ const AppsNameRouteWithChildren = AppsNameRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SplatRoute: SplatRoute,
+  AdminNamesRoute: AdminNamesRoute,
   AdminOrgsRoute: AdminOrgsRoute,
   AdminUsersRoute: AdminUsersRoute,
   ArtifactsRoute: ArtifactsRoute,

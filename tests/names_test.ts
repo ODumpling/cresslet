@@ -154,3 +154,74 @@ test("names: renaming an app or artifact moves its address and frees the old nam
     await rm(t.dataDir, { recursive: true, force: true });
   }
 });
+
+test("names: site admins restrict names, exact or containing a text, for new sites and renames", async () => {
+  const t = await setup();
+  try {
+    const tok = await t.account("a@b.co");
+    const deploy = (app: string, data = "x") => t.json("POST", "/v1/deploys", tok, { app, files: [{ path: "index.html", data }] });
+    assert.equal((await deploy("billing")).status, 201); // from before it's restricted
+
+    // Site admins only.
+    for (const [method, path, input] of [["GET", "/v1/admin/names"], ["POST", "/v1/admin/names", { names: ["x"] }], ["DELETE", "/v1/admin/names/x"]] as const) {
+      assert.equal((await t.json(method, path, undefined, input)).status, 401);
+      assert.equal((await t.json(method, path, tok, input)).status, 403);
+    }
+    const empty = (await t.json("GET", "/v1/admin/names", "adm")).body;
+    assert.deepEqual(empty.names, []);
+    assert.equal(empty.domain, "test.local");
+    for (const n of ["admin", "mail", "preview"]) assert.ok(empty.builtIn.includes(n), n);
+
+    // As typed: any case, with this server's domain or not, twice. One bad name and none are added.
+    const add = (names: unknown, mode?: string) => t.json("POST", "/v1/admin/names", "adm", { names, mode });
+    const r = await add([" Billing ", "support.test.local", "billing"]);
+    assert.equal(r.status, 201);
+    assert.deepEqual(r.body, { names: ["billing", "support"], mode: "exact" });
+    assert.equal((await add(["darn", "heck"], "contains")).status, 201);
+    for (const bad of [["fine", "a b"], ["fine", "a--b"], ["fine", "shop.example.com"], ["fine", "x".repeat(41)], ["fine", ""]]) {
+      assert.equal((await add(bad)).body.error, "invalid_name", bad[1]);
+    }
+    assert.equal((await add(["pg"], "contains")).body.error, "invalid_name"); // would refuse every generated artifact name
+    for (const bad of [undefined, [], "billing", [7]]) assert.equal((await add(bad)).status, 400);
+    assert.equal((await add(["fine"], "prefix")).status, 400);
+    assert.equal((await add(Array.from({ length: 1997 }, (_, i) => `n${i}`))).body.error, "too_many");
+    const list = (await t.json("GET", "/v1/admin/names", "adm")).body.names;
+    assert.deepEqual(list.map((n: { name: string; mode: string; sites: string[] }) => [n.name, n.mode, n.sites]), [
+      ["billing", "exact", ["billing"]], ["darn", "contains", []], ["heck", "contains", []], ["support", "exact", []],
+    ]);
+
+    // Refused everywhere a name is picked.
+    const check = async (n: string) => (await t.json("GET", `/v1/names/${n}`)).body;
+    assert.deepEqual(await check("support"), { name: "support", available: false, reason: "reserved", message: "support is reserved" });
+    assert.equal((await check("my-support")).available, true); // exact only
+    for (const n of ["darn", "darn-shop", "my-darned-shop"]) assert.equal((await check(n)).reason, "reserved", n);
+    for (const n of ["support", "oh-darn"]) {
+      for (const x of [
+        await deploy(n),
+        await t.json("POST", "/v1/apps", tok, { name: n }),
+        await t.json("POST", "/v1/pages", tok, { name: n, html: "x" }),
+        await t.json("PUT", "/v1/apps/billing/name", tok, { name: n }),
+      ]) {
+        assert.equal(x.status, 400);
+        assert.equal(x.body.error, "invalid_name");
+        assert.match(x.body.message, new RegExp(`^${n} is reserved`));
+      }
+    }
+    // The site that has one keeps it.
+    assert.equal((await deploy("billing", "v2")).status, 201);
+
+    // Generated names steer clear of them.
+    assert.equal((await add(["comet", "river", "ember"], "contains")).status, 201);
+    for (let i = 0; i < 40; i++) assert.doesNotMatch((await t.json("GET", "/v1/names")).body.name, /comet|river|ember/);
+
+    // Added again: its new mode. Removed: free again.
+    assert.equal((await add(["support"], "contains")).status, 201);
+    assert.equal((await check("my-support")).available, false);
+    assert.equal((await t.json("DELETE", "/v1/admin/names/support", "adm")).status, 200);
+    assert.equal((await t.json("DELETE", "/v1/admin/names/support", "adm")).status, 404);
+    assert.equal((await deploy("support")).status, 201);
+  } finally {
+    await t.srv.close();
+    await rm(t.dataDir, { recursive: true, force: true });
+  }
+});

@@ -114,6 +114,7 @@ export function Layout() {
                   <NavLink to="/admin" nav="admin" current={nav} icon="server">Sites</NavLink>
                   <NavLink to="/admin-users" nav="admin-users" current={nav} icon="users">Users</NavLink>
                   <NavLink to="/admin-orgs" nav="admin-orgs" current={nav} icon="shield">Organizations</NavLink>
+                  <NavLink to="/admin-names" nav="admin-names" current={nav} icon="lock">Restricted names</NavLink>
                   {credits ? <NavLink to="/admin-credits" nav="admin-credits" current={nav} icon="sparkles">AI credits</NavLink> : null}
                 </ul>
               </div>
