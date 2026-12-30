@@ -358,6 +358,14 @@ export interface AdminOrg extends OrgRef {
   apps: number;
   createdAt: string;
 }
+/** `exact`: that name only; `contains`: every name with that text in it. */
+export type RestrictMode = "exact" | "contains";
+/** GET /v1/admin/names; `builtIn`: reserved on every server; `sites`: live ones that already have such a name. */
+export interface AdminNames {
+  domain: string;
+  builtIn: string[];
+  names: { name: string; mode: RestrictMode; sites: string[]; createdAt: string }[];
+}
 /** GET /v1/orgs */
 export interface MyOrg extends OrgRef {
   role: OrgRole;
