@@ -99,8 +99,9 @@ export class HttpError extends Error {
   }
 }
 
-const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
-const RESERVED = new Set(["www", "api", "studio", "admin", "app", "apps", "docs", "status", "mail", "preview"]);
+export const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+/** Kept for the platform on every server; site admins restrict more (server/names.ts). */
+export const RESERVED = new Set(["www", "api", "studio", "admin", "app", "apps", "docs", "status", "mail", "preview"]);
 
 /** Well-formed, but kept for the platform (or the studio preview host). */
 export function reservedName(name: string, cfg?: Config) {

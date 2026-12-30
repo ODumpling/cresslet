@@ -4,14 +4,15 @@
 import type { Context, Hono } from "hono";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { appUrl, type Config, paths, rootUrl } from "./config.ts";
+import { appUrl, type Config, paths, previewAppName, rootUrl } from "./config.ts";
 import { inviteMail, sendMail } from "./mail.ts";
 import { type Account, type AiAccountRow, type App, ORG_ROLES, orgLock, type OrgRole, SITE_ADMIN, type Store, type Token } from "./store.ts";
 import { credits as toCredits, ledgerEntry, ledgerPage, nextPeriod, period, periodStart } from "./credits.ts";
 import type { Runtime } from "./runtime.ts";
 import { inspect } from "./inspect.ts";
-import { HttpError, KEEP_DEPLOYS, removeAppFiles } from "./deploys.ts";
+import { HttpError, KEEP_DEPLOYS, removeAppFiles, RESERVED } from "./deploys.ts";
 import { targetKeys } from "./envs.ts";
+import { MAX_RESTRICTED, parseRestricted, RESTRICT_MODES, type RestrictMode, restricts } from "./names.ts";
 
 export type Env = { Bindings: { remoteAddr?: string }; Variables: { account?: Account; token?: Token; bearer?: string } };
 
@@ -241,6 +242,40 @@ export function adminRoutes(
       runtime.logs.push(a.id, "system", `site restored by site admin ${who}`);
     }
     return c.json({ site: await siteView((await store.appById(a.id))!) });
+  });
+
+  // ---- restricted names: ones no new app or artifact (or renamed one) can take. Sites that have one keep it.
+  app.get("/admin/names", async (c) => {
+    requireSiteAdmin(c);
+    const [rules, inUse] = await Promise.all([store.restrictedNames(), store.appNames()]);
+    const preview = previewAppName(cfg);
+    return c.json({
+      domain: cfg.domain,
+      builtIn: [...new Set([...RESERVED, ...(preview ? [preview] : [])])].sort(),
+      names: rules.map((r) => ({ name: r.name, mode: r.mode, sites: inUse.filter((n) => restricts(r, n)), createdAt: iso(r.created_at) })),
+    });
+  });
+
+  // `mode`: `exact` (default), or `contains`: every name with that text in it. All are added, or none.
+  app.post("/admin/names", async (c) => {
+    const who = requireSiteAdmin(c);
+    const input = await body<{ names?: unknown; mode?: unknown } | null>(c) ?? {};
+    const mode = (input.mode ?? "exact") as RestrictMode;
+    if (!RESTRICT_MODES.includes(mode)) throw new HttpError(400, `mode must be one of ${RESTRICT_MODES.join(", ")}`);
+    const names = parseRestricted(input.names, mode, cfg.domain);
+    if (!await store.restrictNames(names, mode, MAX_RESTRICTED, () => stillSiteAdmin(cfg, store, c))) {
+      throw new HttpError(409, `at most ${MAX_RESTRICTED} restricted names: remove some first`, "too_many");
+    }
+    console.log(`cresslet: ${names.length === 1 ? `name ${names[0]}` : `${names.length} names`} restricted (${mode}) by ${who}`);
+    return c.json({ names, mode }, 201);
+  });
+
+  app.delete("/admin/names/:name", async (c) => {
+    const who = requireSiteAdmin(c);
+    const name = c.req.param("name");
+    if (!await store.unrestrictName(name)) throw new HttpError(404, `not restricted: ${name}`, "not_found");
+    console.log(`cresslet: name ${name} no longer restricted, by ${who}`);
+    return c.json({ deleted: name });
   });
 
   // ---- accounts: every account on the server; invite (set one up before they sign in), disable, site admin role.

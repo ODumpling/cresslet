@@ -65,7 +65,7 @@ for (const d of dialects) {
   test(`migrations (${d.name}): applied once, in order, all or nothing; a newer database is reported`, { skip: d.skip }, async () => {
     const { db, done } = await d.open();
     try {
-      const all = MIGRATIONS.map((m) => m.version), n = all.length;
+      const all = MIGRATIONS.map((m) => m.version), n = all.at(-1)!;
       assert.deepEqual(await migrate(db), { applied: all, unknown: [] });
       assert.deepEqual(await migrate(db), { applied: [], unknown: [] }, "nothing left to apply");
 
@@ -182,6 +182,8 @@ async function fill(store: Store) {
   const staging = await store.ensureEnvironment(app.id, "staging");
   await store.setEnvSecret(staging.id, "API_KEY", "staging-ünï");
   await store.envUidSeq(staging.id);
+  await store.restrictNames(["billing"], "exact", 10, async () => {});
+  await store.restrictNames(["darn"], "contains", 10, async () => {});
   return { owner, guest, token, app, agent, staging, orgApp: (await store.appById(orgApp.id))! };
 }
 
@@ -212,7 +214,7 @@ test("SQLite → Postgres → SQLite: every row and secret copied and checked; t
       accounts: 2, apps: 3, tokens: 2, deploys: 3, secrets: 2, domains: 1, meta: 1, collaborators: 1, invites: 1,
       page_sessions: 1, rate_hits: 1, ai_wallets: 1, ai_ledger: 2, orgs: 1, org_members: 2, git_connections: 1, app_repos: 1,
       stack_changes: 1, browser_installs: 1, agent_credentials: 1, agent_grants: 1, agent_pauses: 1,
-      environments: 1, env_secrets: 1,
+      environments: 1, env_secrets: 1, restricted_names: 2,
     });
 
     // The copy works as the database of a server.
@@ -237,6 +239,7 @@ test("SQLite → Postgres → SQLite: every row and secret copied and checked; t
       assert.equal(await store.access(seed.orgApp, seed.guest.id), "admin", "an org member");
       assert.equal(await store.access(seed.orgApp, seed.owner.id), "owner", "an org admin");
       assert.equal(await store.uidSeq(seed.app.id), 1);
+      assert.deepEqual((await store.restrictedNames()).map((r) => [r.name, r.mode]), [["billing", "exact"], ["darn", "contains"]]);
       assert.deepEqual(await store.aiWallet(seed.owner.id, "2026-11"), { balance: 4500, periodUsed: 1000 });
       // Generated ids carry on after the copied ones.
       await store.chargeAi(seed.owner.id, "2026-11", 1000, 1, { model: "m" });

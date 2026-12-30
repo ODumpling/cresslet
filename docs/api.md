@@ -131,6 +131,9 @@ Creating apps and managing tokens (`/v1/me/tokens`, `/v1/me/token`) need `admin`
 | GET | `/v1/admin/orgs` | **site admin**: `{orgs: [{id, name, title, createdAt, members, apps}]}` |
 | POST | `/v1/admin/orgs` | **site admin**: `{name, title?, admin: email}` → `{org}` (201); `admin`: its first admin, an existing account. `name`: 1-40 of a-z, 0-9, single dashes. 404 `no_account` for an unknown admin email, 409 if taken |
 | DELETE | `/v1/admin/orgs/:org` | **site admin**: delete an empty organization; 409 `not_empty` while it has apps or artifacts |
+| GET | `/v1/admin/names` | **site admin**: [restricted names](#restricted-names): `{domain, builtIn: [name], names: [{name, mode: exact\|contains, sites: [name], createdAt}]}` (`sites`: live ones that already have such a name) |
+| POST | `/v1/admin/names` | **site admin**: `{names: [string], mode?: exact\|contains (default exact)}` → `{names, mode}` (201): all restricted, or none (400 `invalid_name`). One already restricted takes the new `mode`. At most 2000 in all (409 `too_many`) |
+| DELETE | `/v1/admin/names/:name` | **site admin**: stop restricting it; 404 if it wasn't (the built-in ones can't be removed) |
 | GET | `/v1/me/credits?offset=&limit=&upTo=` | token with `read` or more over the whole account: `{enabled: false}`, or `{enabled: true, available, balance, monthly: {allowance, used, remaining, resetsAt}, creditsPerUsd, history: [{at, kind: usage\|grant, credits, model?, inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, estimated?, note?}], historyTotal, historyUpTo}`. `history` is newest first: `limit` entries (default 50, at most 100) after skipping `offset` (default 0); `historyTotal` counts them all. Entries added later come after `historyUpTo`: pass it back as `upTo` and the next pages count from the same entry |
 | POST | `/v1/ai/v1/messages` | `deploy` token over the whole account: a streamed Anthropic Messages request, on [AI credits](#ai-credits) |
 | POST | `/v1/admin/accounts/credits` | **site admin**: `{email, credits, note?}` adds credits to the account (negative: takes some back) → `{account, balance}`. 409 `ai_disabled` without AI credits |
@@ -294,6 +297,9 @@ Response `201`:
 ## Names
 
 A new app or artifact is served at `<name>.<domain>`. Names are 1-40 characters of `a-z`, `0-9` and single dashes, not starting or ending with a dash, and not a reserved word (`www`, `api`, `studio`, `admin`, `app`, `apps`, `docs`, `status`, `mail`, `preview`). Apps and artifacts share one namespace, and a deleted app's name stays taken until it's purged.
+
+<a id="restricted-names"></a>
+**Restricted names.** Site admins restrict more names (`/admin-names` in the studio, `/v1/admin/names`): one exact name (`billing`), or every name containing a text of 3 or more characters (`mode: contains`, for profanity, say; it's matched as is, also inside longer words). They are refused like the reserved words, for everyone: `reason: reserved` from `GET /v1/names/:name`, 400 `invalid_name` when creating or renaming. Sites that already have one keep it and still deploy. Custom domains and organization names aren't checked.
 
 Renaming (`PUT /v1/apps/:name/name`, the app's or artifact's Settings in the studio, `cresslet rename`) moves it to `<new>.<domain>` (and `<new>--staging`) at once: same app, deploys, data, secrets and custom domains. The old URL is a 404 straight away and its name free for anyone; nothing redirects. A project still linked by the old name keeps deploying to the app if it has its deploy key (the deploy says so in `warning`); otherwise update its `cresslet.json` `name` (the CLI's `cresslet rename` and the studio do, for the copy they rename from), or a deploy makes a new app under the old name. Visitors of a private artifact sign in again on its new address.
 

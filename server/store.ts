@@ -7,6 +7,7 @@ import { migrate } from "./migrations.ts";
 import { SecretBox } from "./secretbox.ts";
 import { EMAIL_PROVEN } from "./passwords.ts";
 import type { Visibility } from "./config.ts";
+import type { RestrictedName, RestrictMode } from "./names.ts";
 
 
 const encodeHex = (b: ArrayBuffer | Uint8Array) => Buffer.from(b as ArrayBuffer).toString("hex");
@@ -1036,6 +1037,34 @@ export class Store implements RateHits {
   /** Every app, deleted ones included (site admin view). */
   allApps(): Promise<App[]> {
     return this.db.all<App>("SELECT * FROM apps ORDER BY updated_at DESC");
+  }
+  /** Live apps' and artifacts' names. */
+  async appNames(): Promise<string[]> {
+    return (await this.db.all<{ name: string }>("SELECT name FROM apps WHERE deleted_at IS NULL ORDER BY name")).map((r) => r.name);
+  }
+  /** Names site admins keep new apps and artifacts from taking (server/names.ts). */
+  restrictedNames(): Promise<RestrictedName[]> {
+    return this.db.all<RestrictedName>("SELECT name, mode, created_at FROM restricted_names ORDER BY name");
+  }
+  /** Adds them all, or none (false) when there would be more than `max`. One already there takes the new mode. */
+  restrictNames(names: string[], mode: RestrictMode, max: number, check: () => Promise<void>): Promise<boolean> {
+    return this.serialized("cresslet:restricted-names", async () => {
+      await check();
+      const have = new Set((await this.restrictedNames()).map((r) => r.name));
+      if (have.size + names.filter((n) => !have.has(n)).length > max) return false;
+      const now = Date.now();
+      for (const n of names) {
+        await this.db.run(
+          "INSERT INTO restricted_names (name, mode, created_at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET mode = excluded.mode",
+          n, mode, now,
+        );
+      }
+      return true;
+    });
+  }
+  /** False if it wasn't restricted. */
+  async unrestrictName(name: string): Promise<boolean> {
+    return (await this.db.run("DELETE FROM restricted_names WHERE name = ?", name)).changes > 0;
   }
   async setDeleted(appId: string, deletedAt: number | null) {
     await this.db.run("UPDATE apps SET deleted_at = ? WHERE id = ?", deletedAt, appId);
