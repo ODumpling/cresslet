@@ -19,6 +19,7 @@ Every `Store` method is async. [`server/db.ts`](../server/db.ts) gives both data
 - Version 2 (`orgs`) adds disabled and invited accounts (`accounts.disabled_at`, `disabled_email`, `disabled_github_id`, `invited_at`, `invited_by`), organizations (`orgs`, `org_members`) and `apps.org_id`. A release from before it, after a rollback, ignores them: org apps go back to their `account_id` holder (kept an org admin or member), and disabled accounts stay locked out (no tokens; email and GitHub id moved aside).
 - Version 3 (`cron_pauses`) adds `apps.paused_crons`: crons paused in the studio. A release from before it ignores it: they fire on schedule again, and its deploys don't forget pauses of crons they drop (back on this release, such a cron brought back later starts out paused).
 - Version 16 (`token_kind`) adds `tokens.kind`: `session` or `cli` for logins, which end when unused (30 and 90 days), null for named tokens. Existing logins are told by the names the server gave them, so ones already unused that long end on the upgrade. A release from before it ignores it: logins don't end by themselves.
+- Version 17 (`restricted_names`) adds the names site admins restrict (`name`, `mode`: `exact` or `contains`). A release from before it ignores them: only the built-in reserved names are refused.
 - To change the schema, append a migration with the next number and give each dialect its SQL:
 
   ```ts

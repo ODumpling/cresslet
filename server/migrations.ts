@@ -432,6 +432,15 @@ async function tokenKind(db: Db) {
   `);
 }
 
+/** Names site admins keep new apps and artifacts from taking (server/names.ts). An older server ignores them. */
+async function restrictedNames(db: Db) {
+  const pg = db.dialect === "postgres";
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS restricted_names (
+      name ${pg ? `TEXT COLLATE "C"` : "TEXT"} PRIMARY KEY, mode TEXT NOT NULL, created_at ${pg ? "BIGINT" : "INTEGER"} NOT NULL);
+  `);
+}
+
 /** Every migration, oldest first. Append only. */
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: "baseline", up: baseline },
@@ -450,6 +459,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 14, name: "invite_links", up: inviteLinks },
   { version: 15, name: "page_invites_granted", up: pageInvitesGranted },
   { version: 16, name: "token_kind", up: tokenKind },
+  { version: 17, name: "restricted_names", up: restrictedNames },
 ];
 
 /** Tables in foreign-key order (parents first), for copying between databases. */
@@ -457,6 +467,7 @@ export const TABLES = [
   "accounts", "orgs", "apps", "tokens", "deploys", "secrets", "domains", "meta", "collaborators", "invites",
   "page_sessions", "rate_hits", "ai_wallets", "ai_ledger", "org_members", "git_connections", "app_repos",
   "stack_changes", "browser_installs", "agent_credentials", "agent_grants", "agent_pauses", "environments", "env_secrets",
+  "restricted_names",
 ] as const;
 
 export interface MigrateResult {

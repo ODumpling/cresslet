@@ -74,6 +74,7 @@ import {
 import { backup, DatabaseSync } from "node:sqlite";
 import { mkdir, rename, rm as rmFile, stat } from "node:fs/promises";
 import { ENV_NAMES, isEnvName, targetData, targetKeys } from "./envs.ts";
+import { restricts } from "./names.ts";
 import type { Deploy, Environment } from "./store.ts";
 
 export const VERSION = "0.1.0";
@@ -947,7 +948,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
       accountWide(c, "admin");
       const name = input.app ?? await uniqueName();
       if (await store.appByName(name, true)) throw new HttpError(409, `app name unavailable: ${name}`, "conflict");
-      if (!validName(name, cfg)) throw new HttpError(400, `app name must be ${NAME_RULES}`, "invalid_name");
+      await checkName(name, "app name");
       await checkAppQuota(acct);
       // Checked again just before the insert: concurrent deploys can't share the last slot. The hourly
       // allowance is spent only there, so a request that loses the last slot doesn't use it up.
@@ -997,23 +998,34 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
   });
 
   async function uniqueName() {
+    const rules = await store.restrictedNames();
     for (let i = 0; i < 20; i++) {
       const n = randomName();
-      if (!await store.appByName(n, true)) return n;
+      if (!rules.some((r) => restricts(r, n)) && !await store.appByName(n, true)) return n;
     }
     throw new HttpError(500, "could not allocate name");
   }
   /** Unguessable: a link-only page's URL is all that protects it. */
   async function uniquePageName() {
-    let name = "";
-    for (let i = 0; i < 5 && (!name || await store.appByName(name, true)); i++) name = id("pg").replace("_", "-");
-    if (await store.appByName(name, true)) throw new HttpError(500, "could not allocate name");
-    return name;
+    const rules = await store.restrictedNames();
+    for (let i = 0; i < 20; i++) {
+      const n = id("pg").replace("_", "-");
+      if (!rules.some((r) => restricts(r, n)) && !await store.appByName(n, true)) return n;
+    }
+    throw new HttpError(500, "could not allocate name");
   }
   const NAME_RULES = "1-40 chars of a-z, 0-9 and single dashes, not starting or ending with one";
   /** Why a new app or page can't have this name, or null if it's free. Deleted apps keep theirs until purged. */
   const nameProblem = async (name: string): Promise<"invalid" | "reserved" | "taken" | null> =>
-    reservedName(name, cfg) ? "reserved" : !validName(name, cfg) ? "invalid" : await store.appByName(name, true) ? "taken" : null;
+    await isReserved(name) ? "reserved" : !validName(name, cfg) ? "invalid" : await store.appByName(name, true) ? "taken" : null;
+  /** Kept for the platform, or restricted by a site admin (server/names.ts). */
+  const isReserved = async (name: string) =>
+    reservedName(name, cfg) || (validName(name, cfg) && (await store.restrictedNames()).some((r) => restricts(r, name)));
+  /** Throws unless an app can be given this name (taken or not). */
+  const checkName = async (name: string, what: string) => {
+    if (await isReserved(name)) throw new HttpError(400, `${name} is reserved: pick another name`, "invalid_name");
+    if (!validName(name, cfg)) throw new HttpError(400, `${what} must be ${NAME_RULES}`, "invalid_name");
+  };
 
   // ---- names: pick a new app's or page's subdomain before deploying (docs/api.md#names)
   const nameChecks = new RateLimit(120, 60_000);
@@ -1047,7 +1059,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
     const { name } = await body<{ name?: unknown } | null>(c) ?? {};
     if (typeof name !== "string") throw new HttpError(400, "name required");
     if (await store.appByName(name, true)) throw new HttpError(409, `app name unavailable: ${name}`, "conflict");
-    if (!validName(name, cfg)) throw new HttpError(400, `app name must be ${NAME_RULES}`, "invalid_name");
+    await checkName(name, "app name");
     await checkAppQuota(acct);
     const created = await store.createApp(name, acct.id, async () => {
       if (await store.appByName(name, true)) throw new HttpError(409, `app name unavailable: ${name}`, "conflict");
@@ -1135,7 +1147,7 @@ export function api(cfg: Config, store: Store, runtime: Runtime, cluster: Cluste
     if (typeof to !== "string" || !to) throw new HttpError(400, "name required", "bad_request");
     const done = () => c.json({ name: to, previousName: a.name, url: appUrl(cfg, to) });
     if (to === a.name) return done();
-    if (!validName(to, cfg)) throw new HttpError(400, `name must be ${NAME_RULES}${reservedName(to, cfg) ? ` (${to} is reserved)` : ""}`, "invalid_name");
+    await checkName(to, "name");
     const taken = () => new HttpError(409, `name unavailable: ${to}`, "conflict");
     if (await store.appByName(to, true)) throw taken();
     if (!await renames.take(a.id)) throw new HttpError(429, `too many renames of ${a.name}: try again in an hour`, "rate_limited");
