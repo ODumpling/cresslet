@@ -4,7 +4,7 @@
 import { createServer } from "node:http";
 import { parentPort } from "node:worker_threads";
 import { getRequestListener } from "@hono/node-server";
-import { type BindingsOptions, createBindings } from "./bindings.ts";
+import { type BindingsOptions, createBindings, type SendEmail } from "./bindings.ts";
 
 const port = parentPort!;
 
@@ -14,8 +14,16 @@ port.once("message", ({ dataDir, sockPath, opts, gated }: Start) => {
   // Gated: the app's previous thread is still landing file writes; "go" comes once it's gone.
   let go = () => {};
   const after = gated ? new Promise<void>((r) => (go = r)) : undefined;
+  // Emails are sent by the main thread (server/app-mail.ts).
+  const sending = new Map<number, (r: Awaited<ReturnType<SendEmail>>) => void>();
+  let emailId = 0;
+  const sendEmail: SendEmail = (input) =>
+    new Promise((res) => {
+      sending.set(++emailId, res);
+      port.postMessage({ email: { id: emailId, input } });
+    });
   try {
-    const bindings = createBindings(dataDir, opts, after);
+    const bindings = createBindings(dataDir, opts, after, sendEmail);
     const server = createServer(getRequestListener(bindings.fetch));
     server.once("error", (e) => {
       go(); // nothing of ours waits behind the gate: don't wait for it to close
@@ -24,6 +32,11 @@ port.once("message", ({ dataDir, sockPath, opts, gated }: Start) => {
     server.listen(sockPath, () => port.postMessage({ ready: true }));
     port.on("message", async (m) => {
       if (m === "go") return go();
+      if (m.email) {
+        sending.get(m.email)?.(m.reply);
+        sending.delete(m.email);
+        return;
+      }
       if (m !== "close") return;
       // No new connections, cut open ones (the sandbox is gone), then let accepted file writes land
       // (after the predecessor's: its "go" still comes).

@@ -130,6 +130,11 @@ export interface Config {
    * site admin copies the invite link from the Users page and sends it themselves.
    */
   mail: { apiKey: string; from: string; baseUrl: string } | null;
+  /**
+   * The domain apps send email from (`env.email`, server/app-mail.ts): app `shop` sends as `shop@<domain>`, through
+   * `mail`'s Resend key (`CRESSLET_APP_MAIL_DOMAIN`, a domain verified in Resend). Null = apps can't send email.
+   */
+  appMailDomain: string | null;
   limits: {
     deployBytes: number;
     deployFiles: number;
@@ -161,6 +166,8 @@ export interface Config {
     deploysPerHour: number;
     /** Live pages (uploaded static HTML) one account may own (site admins: no limit). */
     maxPagesPerAccount: number;
+    /** Recipients an account's apps may email per 24 hours, all its apps together (0 = none). */
+    emailsPerDay: number;
     /** Size cap of an app's database (SQLite max_page_count). */
     appDbBytes: number;
     /** Total size of an app's stored files (env.files). */
@@ -244,6 +251,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
         baseUrl: env("CRESSLET_RESEND_API_URL", "https://api.resend.com").replace(/\/+$/, ""),
       }
       : null,
+    appMailDomain: process.env.CRESSLET_APP_MAIL_DOMAIN || null,
     pages: {
       visibility: env("CRESSLET_PAGE_VISIBILITY", "private") as Visibility,
       // 0 = keep forever.
@@ -269,6 +277,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       maxPagesPerAccount: num("CRESSLET_MAX_PAGES_PER_ACCOUNT", 200),
       createsPerHour: num("CRESSLET_CREATES_PER_HOUR", 60),
       deploysPerHour: num("CRESSLET_DEPLOYS_PER_HOUR", 120),
+      emailsPerDay: num("CRESSLET_EMAILS_PER_DAY", 100),
       appDbBytes: num("CRESSLET_APP_DB_MB", 512) * 1024 * 1024,
       appFilesBytes: num("CRESSLET_APP_FILES_MB", 1024) * 1024 * 1024,
     },
@@ -290,6 +299,12 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   // Must survive URL parsing unchanged (rejects e.g. `preview.123`, `127.1`): routing and the origin use it as is.
   if (parsed !== merged.previewHost || !merged.previewHost.split(".").every((l) => label.test(l)) || merged.previewHost === merged.domain) {
     throw new Error("CRESSLET_PREVIEW_HOST must be a bare hostname (no scheme or port), different from CRESSLET_DOMAIN");
+  }
+  if (merged.appMailDomain) {
+    merged.appMailDomain = merged.appMailDomain.trim().toLowerCase().replace(/^@/, "").replace(/\.$/, "");
+    const labels = merged.appMailDomain.split(".");
+    if (labels.length < 2 || !labels.every((l) => label.test(l))) throw new Error("CRESSLET_APP_MAIL_DOMAIN must be a bare domain, like mail.example.com");
+    if (!merged.mail) throw new Error("CRESSLET_APP_MAIL_DOMAIN needs CRESSLET_RESEND_API_KEY: apps' email is sent through Resend");
   }
   const pages = { ...base.pages, ...overrides.pages };
   if (!VISIBILITIES.includes(pages.visibility)) throw new Error(`CRESSLET_PAGE_VISIBILITY must be one of ${VISIBILITIES.join(", ")}`);

@@ -241,6 +241,8 @@ On a clean host (or the same one), as root, with Docker and rclone (from rclone.
 | `CRESSLET_PASSWORD_LOGIN` | on with GitHub login, else false | email + password login (studio `/login`, and the CLI's browser login through it). No signup by password: nothing proves who owns an email. An account gets a password from its invite link (a site admin's invite, see `CRESSLET_RESEND_API_KEY`), in **Settings → Account** (logged in another way) or from the operator (`POST /v1/accounts` with `password`, also the reset). A GitHub login that links an operator-created account drops the password set before it, unless it was set from an invite link (that proves the email too: both logins work). Tries are limited per email and per client: behind a proxy, set `CRESSLET_CLIENT_IP_HEADER`, or every client shares one allowance. A new password doesn't end sessions: revoke tokens for that |
 | `CRESSLET_RESEND_API_KEY` | — | invite emails through [Resend](https://resend.com): inviting someone on the Users page emails them a link to set a password and log in (with password login on; else to sign in with GitHub). Unset: no email is sent, and the site admin copies the invite link from the Users page to send it themselves. Links work once, for 7 days |
 | `CRESSLET_MAIL_FROM` | `Cresslet <noreply@<domain>>` | sender of those emails: an address on a domain verified in Resend |
+| `CRESSLET_APP_MAIL_DOMAIN` | — | lets apps [send email](app-format.md#email) through the same Resend key, each as `<app>@<this domain>` (e.g. `mail.example.com`). Unset: `email.send` fails saying so. See [Email from apps](#email-from-apps) |
+| `CRESSLET_EMAILS_PER_DAY` | 100 | recipients an account's apps may email per 24 hours, all together (`0` = none). Kept in the database, so a restart doesn't reset it |
 | `CRESSLET_GITHUB_URL` / `CRESSLET_GITHUB_API_URL` | github.com / api.github.com | GitHub Enterprise Server |
 | `CRESSLET_GITHUB_APP_ID` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_SLUG` | — | GitHub App for [source control](#source-control): apps sync with GitHub repositories as the signed-in user. Unset = off (unless the fallback below) |
 | `CRESSLET_GITHUB_SYNC_OAUTH_FALLBACK` | false | true, without a GitHub App: source control through the login OAuth App with the `repo` scope (every repository the user can push to) |
@@ -277,6 +279,16 @@ curl -X POST https://cresslet.example.com/v1/accounts -H "authorization: Bearer 
 curl -X POST https://cresslet.example.com/v1/accounts -H "authorization: Bearer $CRESSLET_ADMIN_TOKEN" \
   -H 'content-type: application/json' -d '{"email":"you@example.com","password":"…"}'
 ```
+
+## Email from apps
+
+Apps send email with one call ([app-format.md](app-format.md#email)); the server passes it to [Resend](https://resend.com) with its own key, which never reaches a sandbox.
+
+1. In Resend, add the domain apps will send from and its DNS records. Use a subdomain only for this (`mail.example.com`), so what apps send can't hurt the reputation of your own mail, and add a DMARC record.
+2. Set `CRESSLET_RESEND_API_KEY` (a key with sending access is enough) and `CRESSLET_APP_MAIL_DOMAIN=mail.example.com`, and restart. A `CRESSLET_MAIL_FROM` on another domain needs a key that can send from both.
+3. Size `CRESSLET_EMAILS_PER_DAY` to your Resend plan: it's per account, and invite emails come out of the same Resend quota. There's no cap for the whole server besides Resend's.
+
+You answer for what apps send. Each send is a line in the app's log (how many recipients, Resend's id, no addresses), Resend's dashboard has the messages, by sender address, and disabling an account stops its apps' email at once. Bounces and complaints aren't read back from Resend: watch them there.
 
 ## GitHub login
 

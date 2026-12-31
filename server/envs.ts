@@ -1,6 +1,7 @@
 // Environments inside an app (docs/architecture.md#environments): production is the app itself (its pointer, config,
 // data and secrets, as before); another environment (`staging`) has its own deploy pointer and config, sandbox, data
 // and secret overrides, on `<app>--<env>.<domain>`, and promoting moves production's pointer to its deploy.
+import { sendAppEmail } from "./app-mail.ts";
 import { appUrl, type Config, paths } from "./config.ts";
 import type { App, Environment, Store } from "./store.ts";
 import type { AppSpec } from "./runtime.ts";
@@ -67,6 +68,7 @@ export function appSpec(cfg: Config, store: Store, t: Target): AppSpec {
     appName: app.name,
     appUrl: appUrl(cfg, app.name, env?.name),
     deployId: t.deployId!,
+    sendEmail: (input) => sendAppEmail(cfg, store, app.id, env?.name ?? null, input),
     // Another environment: production's secrets, its own overriding them.
     secrets: () => env ? store.envSecrets(env) : store.secrets(app.id),
     // Outbound network is only for claimed apps (enforced by the sandbox); the allowlist is the app's, for every environment.

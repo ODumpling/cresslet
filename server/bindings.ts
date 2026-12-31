@@ -1,4 +1,4 @@
-// Host side of the app `env` bindings (db, files). Runs in the control plane, one worker thread per
+// Host side of the app `env` bindings (db, files, email). Runs in the control plane, one worker thread per
 // app (serveBindings, server/bindings-thread.ts) so app SQL never blocks the main thread; each sandbox
 // reaches its own instance over a per-app unix socket (see runtime/worker.ts for the client side).
 // Same shape is implemented by cresslet-cli (local dev) and the studio (in-browser preview).
@@ -287,6 +287,14 @@ export interface BindingsOptions {
   maxFilesBytes?: number;
 }
 
+/** Sends an email for the app (server/app-mail.ts): what `POST /email` answers. */
+export type SendEmail = (input: unknown) => Promise<{ ok: true; result: unknown } | { ok: false; status: number; message: string }>;
+/** Emails one app hands to the main thread at once, and how many more may wait (429 past them). */
+const EMAILS_AT_ONCE = 4;
+const EMAILS_WAITING = 50;
+/** Of a message as the sandbox sends it (JSON). */
+const MAX_EMAIL_BYTES = 512 * 1024;
+
 const THREAD = new URL("./bindings-thread.ts", import.meta.url);
 /**
  * A thread booted ahead of the next cold start: booting one (isolate + imports) takes ~40 ms, which
@@ -307,9 +315,10 @@ function bootSpare() {
 
 /**
  * Serves one app's bindings on the unix socket `sockPath` from a worker thread of its own. Resolves
- * once it listens. `onExit`: the thread died without close() (the sandbox has lost its data).
+ * once it listens. `onExit`: the thread died without close() (the sandbox has lost its data). `sendEmail` runs on this
+ * thread, for the messages the app's thread passes on (it has no mail key and no metadata database).
  */
-export async function serveBindings(dataDir: string, sockPath: string, opts: BindingsOptions, onExit?: () => void) {
+export async function serveBindings(dataDir: string, sockPath: string, opts: BindingsOptions, onExit?: () => void, sendEmail?: SendEmail) {
   const filesDir = resolve(dataDir, "files");
   const before = exiting.get(filesDir);
   const worker = spare ?? new Worker(THREAD);
@@ -339,6 +348,15 @@ export async function serveBindings(dataDir: string, sockPath: string, opts: Bin
     throw e;
   }
   bootSpare();
+  worker.on("message", ({ email }: { email?: { id: number; input: unknown } }) => {
+    if (!email) return;
+    const failed = (e: unknown) => {
+      console.error("cresslet: an app's email failed:", e);
+      return { ok: false, status: 500, message: "email: couldn't be sent right now, try again later" };
+    };
+    const reply = sendEmail?.(email.input) ?? Promise.resolve({ ok: false, status: 501, message: "email isn't available here" });
+    void reply.catch(failed).then((r) => worker.postMessage({ email: email.id, reply: r }));
+  });
   worker.on("error", () => {}); // reported by "exit" below
   void exited.then(() => {
     if (!closing) {
@@ -355,7 +373,10 @@ export function createBindings(
   { secrets = {}, maxFileBytes = 25 * 1024 * 1024, maxDbBytes, maxFilesBytes }: BindingsOptions = {},
   /** File writes and deletes wait for this (the app's previous bindings thread exiting). */
   after?: Promise<unknown>,
+  sendEmail?: SendEmail,
 ) {
+  let emails = 0;
+  const emailQueue: (() => void)[] = [];
   const db = createDb(join(dataDir, "db.sqlite"), maxDbBytes);
   // File writes and deletes run one at a time, so the quota check sees every earlier write.
   const filesDir = resolve(dataDir, "files");
@@ -404,6 +425,24 @@ export function createBindings(
         return new Response(JSON.stringify(result, replacer), {
           headers: { "content-type": "application/json" },
         });
+      }
+      if (req.method === "POST" && url.pathname === "/email") {
+        if (!sendEmail) return text("email isn't available here", 501);
+        const raw = await readCapped(req, MAX_EMAIL_BYTES);
+        if (!raw) return text(`email: a message can be at most ${MAX_EMAIL_BYTES / 1024} KB`, 413);
+        const input: unknown = JSON.parse(new TextDecoder().decode(raw));
+        if (emails >= EMAILS_AT_ONCE) {
+          if (emailQueue.length >= EMAILS_WAITING) return text("email: too many emails at once, try again", 429);
+          await new Promise<void>((r) => emailQueue.push(r)); // takes over the slot of the one that finished
+        } else emails++;
+        try {
+          const r = await sendEmail(input);
+          return r.ok ? Response.json(r.result) : text(r.message, r.status);
+        } finally {
+          const next = emailQueue.shift();
+          if (next) next();
+          else emails--;
+        }
       }
       if (url.pathname === "/files/list") return Response.json(files.list(url.searchParams.get("prefix") ?? ""));
       if (url.pathname === "/files") {

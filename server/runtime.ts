@@ -19,6 +19,7 @@ import { Metrics } from "./metrics.ts";
 import { CronRuns } from "./cron.ts";
 import { filesSettled, serveBindings } from "./bindings.ts";
 import { createEgressProxy } from "./egress.ts";
+import type { EmailReply } from "./app-mail.ts";
 import { adoptListener, instanceId, jail, prepareHost, sweep } from "./sandbox.ts";
 import { stripTypes } from "./strip.ts";
 
@@ -55,6 +56,8 @@ export interface AppSpec {
   deployId: string;
   /** Still there (an environment deleted meanwhile isn't): checked before a sandbox starts. Absent: always. */
   live?: () => Promise<boolean>;
+  /** Sends an email for the app (`env.email`); `log`: a line for its log. Absent: it can't send any. */
+  sendEmail?: (input: unknown) => Promise<EmailReply>;
   /** Read at sandbox start; served over the HOST binding, never written to disk. */
   secrets: () => Promise<Record<string, string>>;
   net: boolean;
@@ -502,7 +505,11 @@ export class Runtime {
         lost = true;
         this.logs.push(spec.key, "system", "bindings thread crashed; sandbox stopped");
         if (self && this.procs.get(spec.key) === self) this.stop(spec.key);
-      });
+      }, spec.sendEmail && (async (input) => {
+        const r = await spec.sendEmail!(input);
+        if (r.log) this.logs.push(spec.key, "system", r.log);
+        return r;
+      }));
       if (egressSock) {
         const eg = egress = createEgressProxy(spec.egress, (l) => this.logs.push(spec.key, "system", l));
         await new Promise<void>((res, rej) => eg.once("error", rej).listen(egressSock, res));

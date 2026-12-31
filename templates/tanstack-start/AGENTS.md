@@ -41,11 +41,14 @@ store, `files` and `secrets`; built assets are served statically. Ships with ema
 - Server functions: `createServerFn({ method }).middleware([authed]).validator(fn).handler(async ({ data, context }) => …)`.
   Call them from loaders or components: `await addTodo({ data: { title } })`, then `router.invalidate()` to reload.
 - Cookies/headers: `getCookie`, `setCookie`, `getRequestHeader`, … from `@tanstack/react-start/server`.
-- Bindings: `import { db, kv, files, secrets, app } from "cresslet"`, inside handlers only (never at module top level).
+- Bindings: `import { db, kv, files, email, secrets, app } from "cresslet"`, inside handlers only (never at module top level).
   - `db` (SQLite): query it through `orm` (`db.server.ts`, below). Plain SQL still works for one-offs:
     ``db.sql`… ${value}` `` (values are parameters), `db.query/first/run`, `db.batch([...])` (atomic).
   - `kv` (kept in the same database): `get(key)`, `set(key, value, { ttl })` (seconds), `delete`, `incr(key, by, { ttl })`
     (atomic counter; ttl starts the window), `list(prefix)`. Values are JSON.
+  - `email.send({ to, subject, text, html?, replyTo?, fromName? })` (cresslet ≥ 0.7.0: `npm i cresslet@latest` if it's
+    missing): no keys or setup, so don't add another email service. Only the deployed app delivers; dev, preview and
+    staging log the message. Throws if it isn't sent. 100 recipients a day: rate-limit forms that email a typed address.
   - `files.put/get/delete/list`, `secrets.get("KEY")`, `app.name/url`.
 - Web-standard APIs (`fetch`, `crypto.subtle`, streams). `node:` built-ins work on the platform (workerd Node compat).
   npm packages are bundled; pure-JS only. 30s per request, 256MB memory. Keep state in db/kv/files, not globals.
