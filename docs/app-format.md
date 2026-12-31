@@ -7,7 +7,7 @@ cresslet.json          { "name": "my-app", "routes": ["/api/*"], "crons": ["*/15
 index.html           entry; local <script type="module" src> / <link rel="stylesheet"> get bundled
 src/                 client code (TS/TSX/JSX/CSS/JSON/images)
 public/              copied as-is to site root
-server/index.ts      export default { fetch(req, env, ctx) }; bindings: import { db, files, secrets, app } from "cresslet"
+server/index.ts      export default { fetch(req, env, ctx) }; bindings: import { db, files, email, secrets, app } from "cresslet"
 .env                 CRESSLET_PUBLIC_* / VITE_* → import.meta.env (client, build time)
 .env.cresslet          local dev secrets (not deployed)
 .cresslet/             build output + app.json (deploy key). Gitignored.
@@ -98,10 +98,11 @@ export default {
 | `db` | ``sql`…${v}` `` → a statement whose values are parameters (a nested `db.sql` is spliced in); `query(q)` → rows (or `await q`), `first(q)` → row \| null, `run(q)` → `{changes, lastInsertRowid}`; each also takes `(sql, ...params)` with `?`. `exec(sql)` (DDL, no params). `batch([q, "sql", {sql, params}, …])` → `{rows, changes, lastInsertRowid}[]`: one transaction (a savepoint), all or none, with no other statement in between; transaction control (`BEGIN`, `COMMIT`, `SAVEPOINT`, …) isn't allowed in it, nor are `PRAGMA`, `ATTACH` and `DETACH` (a rollback doesn't undo them). Each item is one statement: as with `query`/`run`, SQL after its first statement isn't run (use `exec` for scripts). `raw(q)` (contract 2) → the rows as arrays of values in column order (same-named columns, a join's `id`s, each keep theirs), and a `{sql, params, raw: true}` statement in a batch answers its rows so too: what query builders use (`cresslet/drizzle`). Inside a transaction the app opened with `exec("BEGIN")`, a batch is part of it, and SQLite's `OR ROLLBACK` conflict clause rolls back that whole transaction. Per-app SQLite, SQLite SQL (`ATTACH`/`VACUUM INTO`, temp tables, `temp_store_directory`, `fts3_tokenizer` and the size/journal pragmas are refused; plain `VACUUM` works) |
 | `kv` | SDK only (cresslet ≥ 0.3.0, contract 1): `get(key)` → JSON value \| null, `set(key, value, { ttl })` (seconds), `delete(key)`, `incr(key, by = 1, { ttl })` (atomic; ttl applies when the counter starts), `list(prefix, { limit })` → `{key, value, expiresAt}[]`. Kept in the app's database (table `_cresslet_kv`), so it counts toward its size and moves with it |
 | `files` | `put(key, body, {contentType})`, `get(key) → Response \| null`, `delete(key)`, `list(prefix) → {key,size,contentType,updatedAt}[]` |
+| `email` | `send({ to, subject, text, html, replyTo, fromName })` → `{ id, delivered }` (cresslet ≥ 0.7.0, contract 3): see [Email](#email) |
 | `secrets` | `get(name)` (throws, naming it, if unset), `optional(name) → string \| undefined`, record access (`secrets.NAME`, `Object.keys(secrets)`). Set via `cresslet secrets set`; `.env.cresslet` locally |
 | `app` | `{ id, name, url, deployId, env }`: `env` is `"production"`, or `"staging"` on the app's private staging host ([environments](api.md#environments)), whose `url` is `<app>--staging.<domain>` |
 
-`env` has the same `db` (minus `sql`; `query/first/run/raw/exec` take SQL strings, `batch` takes `{sql, params, raw?}[]`), `files`,
+`env` has the same `db` (minus `sql`; `query/first/run/raw/exec` take SQL strings, `batch` takes `{sql, params, raw?}[]`), `files`, `email`,
 `secrets` (a plain record) and `app`.
 
 Same API in three runtimes: platform sandbox (workerd), `cresslet dev` (Node), studio preview (browser worker, sql.js).
@@ -112,6 +113,29 @@ bigints past ±2^53; the platform and `cresslet dev` bind 64-bit integers. It al
 
 Bindings exist once a handler runs: in the sandbox they load on the first request or cron run. Using the SDK at module
 top level throws a `CressletError` that says so.
+
+### Email
+
+An app sends email with one call: no keys, no DNS, nothing to set up.
+
+```ts
+import { email } from "cresslet";
+
+await email.send({
+  to: "ada@example.com",            // or up to 10 addresses (they see each other)
+  subject: "Your booking is confirmed",
+  text: "See you on Friday.",       // text, html or both
+  html: "<p>See you on <b>Friday</b>.</p>",
+  replyTo: "bookings@example.com",  // optional: nobody reads the sending address
+  fromName: "Ada's Bookings",       // optional: default, the app's name
+});
+```
+
+- **Sender**: always `<app name>@<mail domain>` (`shop@mail.cresslet.dev` on cresslet.dev); renaming the app changes it. An app can't pick another address, and one named like a platform mailbox (`support`, `security`, `billing`, …) can't send.
+- **Only production delivers.** `cresslet dev`, the studio preview and [staging](api.md#environments) (whose data may be a copy of production's) log the message, its text too, and answer `{ id: null, delivered: false }`.
+- **Limit**: 100 recipients per 24 hours for all of an account's apps together (`CRESSLET_EMAILS_PER_DAY`); each address counts, whether or not the mail provider then takes the email. A message is at most 512 KB. No attachments, cc or bcc.
+- **It throws** when the email isn't taken: a bad message, the daily limit, no email on this server. `delivered: true` means the provider took it, not that it arrived. Catch it where the email isn't the point of the request.
+- Send only what people asked for (sign-in links, receipts, notices): everyone's apps share the domain's reputation. A form that emails any address typed into it needs a limit of its own (`kv.incr`), or strangers can spend the allowance.
 
 ### SDK runtime contract
 
@@ -127,6 +151,7 @@ here) is how `db.sql` writes placeholders, so a provider with `$1`-style paramet
 |---|---|---|
 | 1 | env published for the SDK, `env.db.batch` (host `POST /db/batch {statements}`), `paramStyle` | 0.2.0 |
 | 2 | `env.db.raw` (host `POST /db/raw {sql, params}`: rows as arrays), `raw` batch statements | 0.6.0 (`db.raw`, `cresslet/drizzle`) |
+| 3 | `env.email` (host `POST /email {to, subject, …}`) | 0.7.0 (`email`) |
 
 ### Database tables
 
@@ -153,4 +178,5 @@ Runtime: Web-standard APIs (fetch, Request/Response, URL, crypto, streams, TextE
 | Database | 512 MB per app (writes past it fail with "database or disk is full") |
 | Files | 1 GB per app in all, 25 MB per file (`put` past it fails with "storage quota exceeded") |
 | Apps | 50 per account |
+| Email | 100 recipients per account per 24 hours, all its apps together; 512 KB per message |
 | Deploys | 120 per app per hour (429 past it) |

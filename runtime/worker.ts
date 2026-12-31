@@ -1,6 +1,6 @@
 // Per-app sandbox entry, run inside workerd (see server/runtime.ts). Wraps the app's fetch
 // handler and builds the documented `env` (docs/app-format.md) on top of workerd bindings:
-//   HOST     service binding to the control plane, which owns the app's db and files
+//   HOST     service binding to the control plane, which owns the app's db and files and sends its email
 //   (secrets are fetched once from HOST /secrets, so they never sit on disk in plaintext)
 //   APP      json binding { id, name, url, deployId, env } (env: "production", or the environment, e.g. "staging")
 // The env is also published for the `cresslet` SDK (cresslet-runtime.ts, imported before the app).
@@ -98,6 +98,11 @@ async function makeEnv(bindings: Bindings) {
       async list(prefix = ""): Promise<unknown> {
         const r = await check(await host.fetch(`http://host/files/list?prefix=${encodeURIComponent(prefix)}`));
         return r.json();
+      },
+    },
+    email: {
+      async send(message: unknown): Promise<unknown> {
+        return (await check(await host.fetch("http://host/email", { method: "POST", body: JSON.stringify(message ?? null) }))).json();
       },
     },
     secrets: Object.freeze(secrets),

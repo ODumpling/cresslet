@@ -355,3 +355,20 @@ export default { async fetch(req) {
     await w.close();
   }
 });
+
+test("email.send: the preview logs the message and says it wasn't delivered", async () => {
+  const w = await startWorker(withSdk(`import { email } from "cresslet";
+const lines = [], { log } = console;
+console.log = (...a) => (lines.push(a.join(" ")), log(...a));
+export default { async fetch() {
+  const r = await email.send({ to: ["a@b.co", "c@d.co"], subject: "Hi", text: "http://x/1" });
+  return Response.json({ r, lines });
+} };`));
+  try {
+    const { json } = await w.get("/api/x");
+    assert.deepEqual(json.r, { id: null, delivered: false });
+    assert.match(json.lines.join("\n"), /preview doesn't send it.*to a@b\.co, c@d\.co, subject "Hi"\nhttp:\/\/x\/1/);
+  } finally {
+    await w.close();
+  }
+});

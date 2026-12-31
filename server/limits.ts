@@ -17,20 +17,20 @@ export class RateLimit {
     this.persist = persist;
   }
 
-  /** Records a hit for `key` and returns true, or returns false (no hit recorded) if it's over. */
-  async take(key: string, now = Date.now()): Promise<boolean> {
+  /** Records `n` hits for `key` and returns true, or returns false (none recorded) if they'd go over. */
+  async take(key: string, now = Date.now(), n = 1): Promise<boolean> {
     const since = now - this.windowMs;
     if (this.persist) {
       // Count + insert in one transaction under a lock on the key: concurrent requests (or servers) can't both take the last one.
       const { hits, bucket } = this.persist;
-      return hits.takeRateHit(bucket, key, since, this.max, now, now + this.windowMs);
+      return hits.takeRateHit(bucket, key, since, this.max, now, now + this.windowMs, n);
     }
     const recent = (this.hits.get(key) ?? []).filter((t) => t > since);
-    if (recent.length >= this.max) {
+    if (recent.length + n > this.max) {
       this.hits.set(key, recent);
       return false;
     }
-    recent.push(now);
+    for (let i = 0; i < n; i++) recent.push(now);
     this.hits.set(key, recent);
     if (this.hits.size > 10_000) this.prune(since);
     return true;

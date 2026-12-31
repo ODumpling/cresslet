@@ -364,7 +364,7 @@ export interface DatabaseConfig {
 /** What rate limits persist through (limits.ts RateLimit). */
 export interface RateHits {
   /** Records a hit unless `key` already has `max` since `since`; true if recorded. Atomic. */
-  takeRateHit(bucket: string, key: string, since: number, max: number, at: number, until: number): Promise<boolean>;
+  takeRateHit(bucket: string, key: string, since: number, max: number, at: number, until: number, n?: number): Promise<boolean>;
 }
 
 export class Store implements RateHits {
@@ -1200,13 +1200,15 @@ export class Store implements RateHits {
     await this.db.run("DELETE FROM apps WHERE id = ?", appId);
   }
   // ---- rate-limit hits (limits.ts RateLimit)
-  takeRateHit(bucket: string, key: string, since: number, max: number, at: number, until: number): Promise<boolean> {
+  takeRateHit(bucket: string, key: string, since: number, max: number, at: number, until: number, n = 1): Promise<boolean> {
     return this.serialized(`cresslet:rate:${bucket}:${key}`, async () => {
-      const { n } = (await this.db.get<{ n: number }>(
-        "SELECT count(*) AS n FROM rate_hits WHERE bucket = ? AND key = ? AND at > ?", bucket, key, since,
+      const { taken } = (await this.db.get<{ taken: number }>(
+        "SELECT count(*) AS taken FROM rate_hits WHERE bucket = ? AND key = ? AND at > ?", bucket, key, since,
       ))!;
-      if (n >= max) return false;
-      await this.db.run("INSERT INTO rate_hits (bucket, key, at, until) VALUES (?, ?, ?, ?)", bucket, key, at, until);
+      if (taken + n > max) return false;
+      for (let i = 0; i < n; i++) {
+        await this.db.run("INSERT INTO rate_hits (bucket, key, at, until) VALUES (?, ?, ?, ?)", bucket, key, at, until);
+      }
       return true;
     });
   }

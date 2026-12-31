@@ -24,6 +24,7 @@ interface Env {
     delete(key: string): Promise<void>;
     list(prefix?: string): Promise<FileItem[]>;
   };
+  email: { send(message: { to: string | string[]; subject: string; text?: string; html?: string }): Promise<{ id: string | null; delivered: boolean }> };
   secrets: Readonly<Record<string, string>>;
   app: Readonly<AppInfo>;
 }
@@ -38,7 +39,7 @@ let snapshotsPosted = 0; // database snapshots posted (a Database view result sa
 let serial: Promise<unknown> | null = null; // with init's `serial`: the request being handled (a promise), the next one waits for it
 // Where the `cresslet` SDK (`import { db } from "cresslet"`, cresslet-cli sdk/index.js) finds the env: published once
 // the app's module has loaded (bindings exist only once a handler runs). Contract: runtime/cresslet-runtime.ts.
-const runtime: { contract: number; runtime: string; paramStyle: string; env: Env | null } = { contract: 2, runtime: "studio preview", paramStyle: "?", env: null };
+const runtime: { contract: number; runtime: string; paramStyle: string; env: Env | null } = { contract: 3, runtime: "studio preview", paramStyle: "?", env: null };
 (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("cresslet.runtime")] = runtime;
 
 const fmt = (args: unknown[]) =>
@@ -515,6 +516,13 @@ onmessage = async ({ data: m, ports }: MessageEvent<ToWorker>) => {
           },
           async list(prefix = "") {
             return (await files({ op: "list", prefix })).items;
+          },
+        },
+        email: {
+          // Only a deployed app sends (server/app-mail.ts): the preview logs what it would. The SDK checked the message.
+          async send(e) {
+            console.log(`email (the preview doesn't send it): to ${[e.to].flat().join(", ")}, subject ${JSON.stringify(e.subject)}\n${e.text ?? e.html}`);
+            return { id: null, delivered: false };
           },
         },
         secrets: Object.freeze({ ...m.secrets }),

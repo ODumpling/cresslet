@@ -33,11 +33,14 @@ own SQLite `db`, `kv` store, `files` and `secrets`; built assets are served stat
 - Form posts from other sites are refused (Astro's `security.checkOrigin`).
 
 ## Server code
-- Bindings: `import { db, kv, files, secrets, app } from "cresslet"`, used while a request is handled (page frontmatter, API routes,
+- Bindings: `import { db, kv, files, email, secrets, app } from "cresslet"`, used while a request is handled (page frontmatter, API routes,
   functions they call), never at module top level and never in a client `<script>`.
   - `db` (SQLite): ``db.sql`… ${value}` `` (values are parameters), `db.query/first/run`, `db.batch([...])` (one transaction, all or
     none).
   - `kv` (kept in the same database): `get(key)`, `set(key, value, { ttl })` (seconds), `delete`, `incr`, `list(prefix)`.
+  - `email.send({ to, subject, text, html?, replyTo?, fromName? })` (cresslet ≥ 0.7.0: `npm i cresslet@latest` if it's
+    missing): no keys or setup, so don't add another email service. Only the deployed app delivers; dev, preview and
+    staging log the message. Throws if it isn't sent. 100 recipients a day: rate-limit forms that email a typed address.
   - `files.put/get/delete/list`, `secrets.get("KEY")`, `app.name/url`.
 - Web-standard APIs (`fetch`, `crypto.subtle`, streams). npm packages are bundled; pure-JS only. 30s per request, 256MB memory. Keep
   state in db/kv/files, not globals.

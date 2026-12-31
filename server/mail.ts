@@ -1,29 +1,67 @@
-// Outgoing email through Resend's HTTP API (Config.mail): invite emails (server/admin.ts).
+// Outgoing email through Resend's HTTP API (Config.mail): invite emails (server/admin.ts), and what apps send
+// (server/app-mail.ts).
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Config } from "./config.ts";
 
 export interface Mail {
-  to: string;
+  /** Default: Config.mail's sender. */
+  from?: string;
+  to: string | string[];
+  replyTo?: string;
   subject: string;
-  text: string;
-  html: string;
+  /** At least one of `text` and `html`. */
+  text?: string;
+  html?: string;
 }
 
-/** Sends one email. Throws an Error saying why Resend refused it (or couldn't be reached). */
-export async function sendMail(mail: NonNullable<Config["mail"]>, m: Mail): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch(`${mail.baseUrl}/emails`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mail.apiKey}`, "content-type": "application/json", "user-agent": "cresslet" },
-      body: JSON.stringify({ from: mail.from, to: [m.to], subject: m.subject, text: m.text, html: m.html }),
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch (e) {
-    throw new Error(`couldn't reach Resend: ${(e as Error).message}`);
+/** Why an email wasn't sent. `status`: Resend's answer (null: it couldn't be reached); `reason`: its error name. */
+export class MailError extends Error {
+  status: number | null;
+  reason: string | null;
+  constructor(message: string, status: number | null, reason: string | null = null) {
+    super(message);
+    this.status = status;
+    this.reason = reason;
   }
-  if (!res.ok) {
-    const j = await res.json().catch(() => null) as { message?: unknown } | null;
-    throw new Error(`Resend refused it (${res.status}${typeof j?.message === "string" ? `: ${j.message}` : ""})`);
+}
+
+/** For the whole send, waits for Resend's rate limit included. */
+const SEND_MS = 10_000;
+const RATE_RETRIES = 3;
+
+/**
+ * Sends one email; resolves to Resend's id for it. Throws a MailError saying why Resend refused it (or couldn't be
+ * reached). Resend's rate limit (requests per second, for the whole server) is waited out; its quotas aren't.
+ */
+export async function sendMail(mail: NonNullable<Config["mail"]>, m: Mail): Promise<string> {
+  const signal = AbortSignal.timeout(SEND_MS);
+  for (let attempt = 0;; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(`${mail.baseUrl}/emails`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${mail.apiKey}`, "content-type": "application/json", "user-agent": "cresslet" },
+        body: JSON.stringify({
+          from: m.from ?? mail.from, to: [m.to].flat(), reply_to: m.replyTo, subject: m.subject, text: m.text, html: m.html,
+        }),
+        signal,
+      });
+    } catch (e) {
+      throw new MailError(`couldn't reach Resend: ${(e as Error).message}`, null);
+    }
+    const j = await res.json().catch(() => null) as { id?: unknown; message?: unknown; name?: unknown } | null;
+    if (res.ok) return typeof j?.id === "string" ? j.id : "";
+    const err = new MailError(
+      `Resend refused it (${res.status}${typeof j?.message === "string" ? `: ${j.message}` : ""})`,
+      res.status, typeof j?.name === "string" ? j.name : null,
+    );
+    if (err.reason !== "rate_limit_exceeded" || attempt >= RATE_RETRIES) throw err;
+    const after = Number(res.headers.get("retry-after"));
+    try {
+      await sleep(Math.min(after > 0 ? after * 1000 : 1000, 3000), undefined, { signal });
+    } catch {
+      throw err;
+    }
   }
 }
 
